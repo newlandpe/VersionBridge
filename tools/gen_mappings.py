@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Генерує src/main/resources/blocks/<protocol>.bin.gz: хеш стану сервера -> ID клієнта.
+"""Генерує src/main/resources/blocks/<protocol>.bin.gz: хеш стану сервера (1.26.70) -> ID клієнта.
 
-Джерела: pmmp/BedrockData (теги bedrock-X.Y.Z) і pmmp/BedrockBlockUpgradeSchema.
-    python3 tools/gen_mappings.py <шлях до BedrockBlockUpgradeSchema>
+Джерела: axolotl-pm/BedrockData (теги bedrock-X.Y.Z) і BedrockBlockUpgradeSchema.
+    python3 tools/gen_mappings.py <шлях до BedrockBlockUpgradeSchema> [шлях до canonical_block_states.nbt сервера]
 """
 import gzip, io, json, pathlib, struct, sys, urllib.request
 
-VERSIONS = {527: "1.19.0", 534: "1.19.10", 544: "1.19.20", 554: "1.19.30", 557: "1.19.40",
-            560: "1.19.50", 567: "1.19.60", 575: "1.19.70", 582: "1.19.80", 589: "1.20.0",
-            594: "1.20.10", 618: "1.20.30", 622: "1.20.40", 630: "1.20.50", 649: "1.20.60",
-            662: "1.20.70", 671: "1.20.80"}
+VERSIONS = {
+    527: "1.19.0", 534: "1.19.10", 544: "1.19.20", 554: "1.19.30", 557: "1.19.40",
+    560: "1.19.50", 567: "1.19.60", 575: "1.19.70", 582: "1.19.80", 589: "1.20.0",
+    594: "1.20.10", 618: "1.20.30", 622: "1.20.40", 630: "1.20.50", 649: "1.20.60",
+    662: "1.20.70", 671: "1.20.80",
+    685: "1.21.0", 712: "1.21.20", 729: "1.21.30", 748: "1.21.40", 766: "1.21.50",
+    776: "1.21.60", 786: "1.21.70", 800: "1.21.80", 818: "1.21.90", 819: "1.21.93",
+    844: "1.21.111", 859: "1.21.120", 898: "1.21.130",
+    924: "1.26.0", 944: "1.26.10", 975: "1.26.20", 1001: "1.26.30",
+    2168: "1.26.40", 2193: "1.26.50", 2225: "1.26.60",
+}
 FIRST_HASHED = 582
-URL = "https://raw.githubusercontent.com/pmmp/BedrockData/{}/canonical_block_states.nbt"
+URL = "https://raw.githubusercontent.com/axolotl-pm/BedrockData/{}/canonical_block_states.nbt"
 
 
 def varint(f):
@@ -165,27 +172,61 @@ def main():
     counts = {}
     for version, _ in schemas:
         counts[version] = counts.get(version, 0) + 1
-    latest = {block_hash(n, s) for n, s, _ in read_palette(
-        urllib.request.urlopen(URL.format("master")).read())}
+    if len(sys.argv) >= 3:
+        latest_bytes = pathlib.Path(sys.argv[2]).read_bytes()
+    else:
+        latest_bytes = urllib.request.urlopen(URL.format("master")).read()
+    server_palette = [(n, s, block_hash(n, s)) for n, s, _ in read_palette(latest_bytes)]
+    latest = {h for _, _, h in server_palette}
     print("air", block_hash("minecraft:air", {}), "latest states", len(latest))
 
     out_dir = pathlib.Path(__file__).parent.parent / "src/main/resources/blocks"
     out_dir.mkdir(parents=True, exist_ok=True)
     for protocol, release in VERSIONS.items():
-        pairs, fallback, total, matched = {}, None, 0, 0
+        exact_pairs = {}
+        by_name = {}
+        total, matched = 0, 0
+        fallback = None
         data = urllib.request.urlopen(URL.format("bedrock-" + release)).read()
         for index, (name, states, version) in enumerate(read_palette(data)):
             client_id = block_hash(name, states) if protocol >= FIRST_HASHED else index
             if name == "minecraft:info_update" and fallback is None:
                 fallback = client_id
-            server = block_hash(*upgrade(schemas, counts, name, states, version))
-            pairs.setdefault(server, client_id)
+            up_name, up_states = upgrade(schemas, counts, name, states, version)
+            server = block_hash(up_name, up_states)
+            exact_pairs.setdefault(server, client_id)
+            by_name.setdefault(up_name, []).append((up_states, client_id))
             total += 1
             matched += server in latest
-        blob = struct.pack(">II", fallback, len(pairs))
-        blob += b"".join(struct.pack(">II", k, v) for k, v in pairs.items())
+
+        # Другий прохід: для нових станів сервера (addedProperties у 1.26.50–1.26.70),
+        # чиє ім'я блока існує у клієнта, підбираємо найближчий стан за збігом властивостей.
+        # Записуємо їх ПІСЛЯ точних пар, щоб BlockMapping.toServer() завжди повертав точний канонічний стан.
+        fallback_pairs = {}
+        server_covered = 0
+        for s_name, s_states, s_hash in server_palette:
+            if s_hash in exact_pairs:
+                server_covered += 1
+                continue
+            candidates = by_name.get(s_name)
+            if not candidates:
+                continue
+            best_score = -1
+            best_client = None
+            for c_up_states, c_id in candidates:
+                score = sum(1 for k, v in c_up_states.items() if s_states.get(k) == v)
+                if score > best_score:
+                    best_score = score
+                    best_client = c_id
+            if best_client is not None:
+                fallback_pairs[s_hash] = best_client
+                server_covered += 1
+
+        all_pairs = list(exact_pairs.items()) + list(fallback_pairs.items())
+        blob = struct.pack(">II", fallback, len(all_pairs))
+        blob += b"".join(struct.pack(">II", k, v) for k, v in all_pairs)
         (out_dir / f"{protocol}.bin.gz").write_bytes(gzip.compress(blob, mtime=0))
-        print(f"{protocol} {release}: {matched}/{total} states found in latest palette")
+        print(f"{protocol} {release}: client={matched}/{total} exact, server={server_covered}/{len(server_palette)} (+{len(fallback_pairs)} fallback)")
 
 
 main()
