@@ -9,8 +9,8 @@ import org.cloudburstmc.protocol.bedrock.packet.CraftingDataPacket;
 
 /**
  * 1.26.30 ↔ 1.26.40:
- * - PlayerList і SetScore перейшли з пакетної дії на дію в кожному записі.
- * - CraftingData перейшов зі спільного craftingData на окремі списки рецептів.
+ * - PlayerList and SetScore changed from one packet-level action to an action per entry.
+ * - CraftingData changed from a shared craftingData list to separate recipe lists.
  */
 public final class V1001ToV2168 implements ProtocolStep {
 

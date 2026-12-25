@@ -20,7 +20,7 @@ public final class VersionBridgePlugin extends Plugin {
         getLogger().info("VersionBridge: клієнти 1.19.0–1.26.60 -> сервери 1.26.70");
     }
 
-    /** Сервери з config.yml замінюються на такі, що вміють RakNet 11 для старих клієнтів. */
+    /** Replace servers from config.yml with ones that support RakNet 11 for older clients. */
     private void wrapServers() {
         for (ServerInfo server : new ArrayList<>(getProxy().getServers())) {
             if (server.getClass() == BedrockServerInfo.class) {
@@ -48,7 +48,7 @@ public final class VersionBridgePlugin extends Plugin {
                 message -> getLogger().warn("[{}] {}", player.getName(), message),
                 reason -> {
                     getLogger().warn("[{}] відключено: {}", player.getName(), reason);
-                    // Не відключаємо посеред обробки батчу.
+                    // Do not disconnect in the middle of processing a batch.
                     connection.getChannel().eventLoop().execute(() -> player.disconnect(reason));
                 });
         session.loginUpgrader(new LoginUpgrade(player.getLoginData()));

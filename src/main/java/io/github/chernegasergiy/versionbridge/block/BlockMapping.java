@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.GZIPInputStream;
 
-/** Таблиця "хеш блока сервера -> ID клієнта" і зворотна. */
+/** Mapping from "server block hash -> client ID" and back. */
 public final class BlockMapping {
     private static final int[] TABLES = {
             527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671,
@@ -20,7 +20,7 @@ public final class BlockMapping {
     private final Map<Integer, Integer> toServer = new HashMap<>();
     private final int fallback;
 
-    /** Найближча таблиця, не новіша за клієнта (хотфікси не мають власних палітр). */
+    /** The closest table not newer than the client (hotfixes have no separate palettes). */
     public static BlockMapping forProtocol(int protocol) {
         int best = TABLES[0];
         for (int table : TABLES) {
@@ -37,7 +37,7 @@ public final class BlockMapping {
         }
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(resource)))) {
             fallback = in.readInt();
-            // Читаємо у порядку запису: спершу точні відповідники, потім запасні для нових станів сервера.
+            // Read in insertion order: exact matches first, then fallbacks for new server states.
             Map<Integer, Integer> pairs = new LinkedHashMap<>();
             for (int i = in.readInt(); i > 0; i--) {
                 pairs.put(in.readInt(), in.readInt());

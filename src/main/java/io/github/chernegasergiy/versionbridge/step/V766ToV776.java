@@ -10,7 +10,7 @@ import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ItemComponentPacket;
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket;
 
-/** 1.21.50 ↔ 1.21.60: у 1.21.50 і старіших предмети їдуть у StartGame, у 1.21.60+ — в ItemComponent. */
+/** 1.21.50 ↔ 1.21.60: in 1.21.50 and older, items are sent in StartGame; in 1.21.60+, in ItemComponent. */
 public final class V766ToV776 implements ProtocolStep {
     private static final int HOLD_LIMIT = 2048;
 

@@ -21,7 +21,7 @@ import org.cloudburstmc.protocol.common.NamedDefinition;
 import org.cloudburstmc.protocol.common.SimpleDefinitionRegistry;
 import org.cloudburstmc.protocol.common.util.VarInts;
 
-/** Стан перекладу одного з'єднання проксі → сервер. Не залежить від WaterdogPE. */
+/** Translation state for one proxy → server connection. Independent of WaterdogPE. */
 public final class TranslationSession implements TranslationContext, AutoCloseable {
     private final BedrockCodec clientCodec;
     private final BedrockCodec serverCodec;
@@ -31,7 +31,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private final Consumer<String> logger;
     private final Consumer<String> rejecter;
     private Consumer<LoginPacket> loginUpgrader = login -> {};
-    /** -Dversionbridge.trace=true: писати в лог кожен пакет (для тестового стенда). */
+    /** -Dversionbridge.trace=true: log every packet (for the test environment). */
     private final boolean trace = Boolean.getBoolean("versionbridge.trace");
     private final Set<String> warnings = new HashSet<>();
 
@@ -51,7 +51,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         this.logger = logger;
     }
 
-    /** Замінює пакет сервера на нуль, один або кілька пакетів для клієнта. */
+    /** Replaces a server packet with zero, one, or more packets for the client. */
     public List<BedrockPacketWrapper> clientbound(BedrockPacketWrapper wrapper, ByteBufAllocator alloc) {
         return translate(wrapper, alloc, true);
     }
@@ -60,7 +60,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         return translate(wrapper, alloc, false);
     }
 
-    /** Для клієнтів до 1.19.30: у їхньому кодеку цього пакета немає, тому пишемо одразу для сервера. */
+    /** For clients before 1.19.30: their codec lacks this packet, so write it directly for the server. */
     public BedrockPacketWrapper requestNetworkSettings(ByteBufAllocator alloc) {
         RequestNetworkSettingsPacket request = new RequestNetworkSettingsPacket();
         request.setProtocolVersion(serverProtocol());
@@ -78,7 +78,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
             BedrockPacket packet = read(wrapper, from, fromHelper, recipient, alloc);
             observe(packet);
             List<BedrockPacket> packets = List.of(packet);
-            // До клієнта йдемо від найновішого кроку, до сервера — від найстарішого.
+            // Toward the client, start with the newest step; toward the server, start with the oldest.
             for (int i = 0; i < steps.size(); i++) {
                 ProtocolStep step = steps.get(toClient ? steps.size() - 1 - i : i);
                 List<BedrockPacket> next = new ArrayList<>(1);
@@ -92,7 +92,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 packets = next;
             }
             if (trace) {
-                // Лише назви: вміст Login містить токени гравця.
+                // Log names only: Login content contains player tokens.
                 logger.accept((toClient ? "S->C " : "C->S ") + packet.getClass().getSimpleName()
                         + " => " + packets.stream().map(p -> p.getClass().getSimpleName()).toList());
             }
@@ -117,7 +117,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
             buf = wrapper.getPacketBuffer().retainedSlice();
             VarInts.readUnsignedInt(buf); // заголовок
         } else {
-            // Проксі створив об'єкт без буфера: серіалізуємо, щоб отримати незалежну копію.
+            // The proxy created an object without a buffer: serialize it to get an independent copy.
             BedrockPacket source = wrapper.getPacket();
             id = codec.getPacketDefinition(source.getClass()).getId();
             buf = alloc.buffer();

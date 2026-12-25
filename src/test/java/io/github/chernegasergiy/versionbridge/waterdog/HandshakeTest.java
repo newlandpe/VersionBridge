@@ -14,7 +14,7 @@ import org.cloudburstmc.protocol.bedrock.data.auth.CertificateChainPayload;
 import org.cloudburstmc.protocol.bedrock.packet.LoginPacket;
 import java.util.List;
 
-/** Login клієнта 1.19.0 має чекати, поки сервер відповість NetworkSettings. */
+/** A 1.19.0 client's Login must wait for the server to respond with NetworkSettings. */
 public class HandshakeTest {
     public static void main(String[] args) {
         for (var version : dev.waterdog.waterdogpe.network.protocol.ProtocolVersion.values()) {
@@ -30,7 +30,7 @@ public class HandshakeTest {
         session.loginUpgrader(p -> p.setAuthPayload(new org.cloudburstmc.protocol.bedrock.data.auth.TokenPayload("a.b.c", AuthType.SELF_SIGNED)));
         var channel = new EmbeddedChannel();
         channel.pipeline().addLast(CompressionCodec.NAME, new ChannelInboundHandlerAdapter());
-        // Як у проксі: між стисненням і мостом стоїть збирач батчів, без нього нічого стискати.
+        // As in the proxy: a batch collector sits between compression and the bridge; without it, there is nothing to compress.
         channel.pipeline().addLast("batch-encoder", new dev.waterdog.waterdogpe.network.connection.codec.batch.BedrockBatchEncoder());
         channel.pipeline().addLast("bridge", new BridgeHandler(session));
 

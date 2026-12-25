@@ -4,24 +4,24 @@ import java.util.function.Consumer;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 
 /**
- * Різниця між двома СУСІДНІМИ версіями. Формат полів перекладають кодеки,
- * тут лишається тільки зміна змісту. Крок може змінити пакет, відкинути його
- * (не викликати out), відкласти або породити кілька пакетів.
- * На кожне з'єднання створюється окремий екземпляр, тому стан тут дозволений.
+ * The difference between two ADJACENT versions. Codecs translate field formats;
+ * only content changes remain here. A step can modify a packet, drop it
+ * (by not calling out), defer it, or produce multiple packets.
+ * A separate instance is created for each connection, so state is allowed here.
  */
 public interface ProtocolStep {
 
-    /** Від сервера (новіша версія) до клієнта (старіша). */
+    /** From server (newer version) to client (older version). */
     default void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         out.accept(packet);
     }
 
-    /** Від клієнта (старіша версія) до сервера (новіша). */
+    /** From client (older version) to server (newer version). */
     default void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         out.accept(packet);
     }
 
-    /** Звільнити відкладені пакети. */
+    /** Release deferred packets. */
     default void close() {
     }
 }

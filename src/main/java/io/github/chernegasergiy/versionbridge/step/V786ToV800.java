@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.packet.BiomeDefinitionListPacket;
 
-/** 1.21.70 ↔ 1.21.80: BiomeDefinitionList перейшов із NBT definitions на структуровані biomes. */
+/** 1.21.70 ↔ 1.21.80: BiomeDefinitionList changed from NBT definitions to structured biomes. */
 public final class V786ToV800 implements ProtocolStep {
 
     @Override

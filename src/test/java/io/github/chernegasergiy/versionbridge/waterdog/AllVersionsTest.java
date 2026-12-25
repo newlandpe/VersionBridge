@@ -35,7 +35,7 @@ import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.common.util.VarInts;
 
-/** Логін, блоки, старт, рецепти та основні пакети для кожного протоколу 527–2225. */
+/** Login, blocks, startup, recipes, and main packets for every protocol from 527 to 2225. */
 public class AllVersionsTest {
     private static final int AIR_HASH = (int) 3690217760L;
     private static final int INFO_UPDATE_HASH = (int) 2407365888L;
@@ -204,7 +204,7 @@ public class AllVersionsTest {
         creative.getContents().add(new CreativeItemData(stoneItem, 1, 0));
         checkClientRoundTrip(session, clientCodec, creative, "CreativeContent");
 
-        // AddPlayerPacket (особливо критично для 1001 / 1.26.31.1!)
+        // AddPlayerPacket (especially critical for 1001 / 1.26.31.1!)
         var player = new AddPlayerPacket();
         player.setUuid(UUID.randomUUID());
         player.setUsername("VitalikBee11");

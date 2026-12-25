@@ -19,7 +19,7 @@ import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 
-/** Стоїть найближче до клієнта: перекладає ID блоків у палітру його версії. */
+/** Runs closest to the client: translates block IDs to the palette for its version. */
 public final class BlockRemapStep implements ProtocolStep {
     private static final Set<LevelEvent> BLOCK_LEVEL_EVENTS = EnumSet.of(
             LevelEvent.PARTICLE_DESTROY_BLOCK,
@@ -55,7 +55,7 @@ public final class BlockRemapStep implements ProtocolStep {
             }
         } else if (mapping != null) {
             if (packet instanceof LevelChunkPacket chunk) {
-                // Від'ємна кількість означає режим запитів: тут лише біоми.
+                // A negative count means request mode: only biomes are present here.
                 if (chunk.getSubChunksLength() > 0 && !chunk.isCachingEnabled()) {
                     ByteBuf old = chunk.getData();
                     chunk.setData(ChunkRewriter.rewrite(old, chunk.getSubChunksLength(), mapping));
@@ -99,7 +99,7 @@ public final class BlockRemapStep implements ProtocolStep {
     @Override
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         if (packet instanceof ClientCacheStatusPacket cache) {
-            // Кешовані чанки неможливо переписати.
+            // Cached chunks cannot be rewritten.
             cache.setSupported(false);
         } else if (mapping != null) {
             ItemUseTransaction use = packet instanceof PlayerAuthInputPacket input ? input.getItemUseTransaction() : null;

@@ -16,8 +16,8 @@ import org.cloudburstmc.protocol.bedrock.packet.NetworkSettingsPacket;
 import org.cloudburstmc.protocol.common.util.VarInts;
 
 /**
- * Стоїть на з'єднанні з сервером одразу після пакетного кодека. Усе вище нього
- * (тобто сам WaterdogPE) бачить тільки версію клієнта.
+ * Sits on the server connection immediately after the packet codec. Everything above it
+ * (that is, WaterdogPE itself) sees only the client version.
  */
 final class BridgeHandler extends ChannelDuplexHandler {
     private static final int NETWORK_SETTINGS_ID = 143;
@@ -26,7 +26,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
     private static final int LOGIN_ID = 1;
     private static final int RAKNET = 11;
 
-    /** Login клієнта до 1.19.30, що чекає на NetworkSettings. */
+    /** Login packet from a client before 1.19.30, waiting for NetworkSettings. */
     private BedrockBatchWrapper pendingLogin;
 
     BridgeHandler(TranslationSession session) {
@@ -41,7 +41,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
         }
         NetworkSettingsPacket settings = networkSettings(batch);
         if (settings != null && pendingLogin != null) {
-            // Рукостискання за клієнта, який його не знає: проксі цей пакет не бачить.
+            // Perform the handshake for a client that does not know it; the proxy does not see this packet.
             batch.release();
             enableCompression(ctx, settings);
             BedrockBatchWrapper login = pendingLogin;
@@ -54,7 +54,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
             return;
         }
         ctx.fireChannelRead(batch);
-        // Проксі ввімкнув стиснення без префікса (як для клієнта до 1.20.60), а сервер 1.26 його чекає.
+        // The proxy enabled compression without a prefix (as for clients before 1.20.60), but server 1.26 expects one.
         if (settings != null && session.clientProtocol() < 649) {
             enableCompression(ctx, settings);
         }
@@ -99,7 +99,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
         session.close();
     }
 
-    /** @return false, якщо в батчі нічого не лишилося */
+    /** @return false if nothing remains in the batch */
     private boolean translate(ChannelHandlerContext ctx, BedrockBatchWrapper batch, boolean toClient) {
         List<BedrockPacketWrapper> translated = new ArrayList<>(batch.getPackets().size());
         for (BedrockPacketWrapper packet : batch.getPackets()) {
@@ -114,7 +114,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
         return !translated.isEmpty();
     }
 
-    /** Цей пакет однаковий в усіх версіях, тож читаємо його напряму. */
+    /** This packet is the same in all versions, so read it directly. */
     private static NetworkSettingsPacket networkSettings(BedrockBatchWrapper batch) {
         for (BedrockPacketWrapper wrapper : batch.getPackets()) {
             if (wrapper.getPacketId() == NETWORK_SETTINGS_ID && wrapper.getPacketBuffer() != null) {

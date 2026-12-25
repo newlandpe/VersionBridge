@@ -19,7 +19,7 @@ import org.cloudburstmc.protocol.bedrock.packet.RequestNetworkSettingsPacket;
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket;
 import org.cloudburstmc.protocol.bedrock.packet.TextPacket;
 
-/** 1.26.60 ↔ 1.26.70 (і точка входу/виходу до сервера 1.26.70 для всіх старіших клієнтів). */
+/** 1.26.60 ↔ 1.26.70 (also the entry/exit point to a 1.26.70 server for all older clients). */
 public final class V2225ToV2259 implements ProtocolStep {
     private boolean rejected;
 
@@ -36,12 +36,12 @@ public final class V2225ToV2259 implements ProtocolStep {
                         + "на ньому вимкнено хешовані ID блоків (blockNetworkIdsHashed).");
                 return;
             }
-            // Нові сервери приймають лише серверний рух (PlayerAuthInput).
+            // New servers accept only server-authoritative movement (PlayerAuthInput).
             start.setAuthoritativeMovementMode(AuthoritativeMovementMode.SERVER);
-            // Без цього клієнт не надсилає дії ламання в PlayerAuthInput.
+            // Without this, the client does not send block-breaking actions in PlayerAuthInput.
             start.setServerAuthoritativeBlockBreaking(true);
         } else if (packet instanceof ItemComponentPacket items) {
-            // Реєстр предметів сервера потрібен обом кодекам для всіх версій 527..2225.
+            // Both codecs need the server item registry for all versions 527..2225.
             context.itemDefinitions(items.getItems());
         } else if (packet instanceof ChatPacket chat) {
             TextPacket text = convertChat(chat);
@@ -59,14 +59,14 @@ public final class V2225ToV2259 implements ProtocolStep {
             request.setProtocolVersion(context.serverProtocol());
         } else if (packet instanceof LoginPacket login) {
             login.setProtocolVersion(context.serverProtocol());
-            // Оновлюємо автентифікацію та доповнюємо обов'язкові поля clientData для сервера 1.26.70.
+            // Update authentication and fill required clientData fields for server 1.26.70.
             context.upgradeLogin(login);
         } else if (packet instanceof RequestChunkRadiusPacket radius && radius.getMaxRadius() == 0) {
             radius.setMaxRadius(radius.getRadius()); // поле з'явилося в 1.19.80
         } else if (packet instanceof PlayerAuthInputPacket input) {
             if (input.getPlayMode() == null) input.setPlayMode(ClientPlayMode.NORMAL);
             if (input.getInputInteractionModel() == null) input.setInputInteractionModel(InputInteractionModel.CROSSHAIR);
-            // Поля, яких старіші клієнти не знають.
+            // Fields unknown to older clients.
             Vector2f motion = input.getMotion() == null ? Vector2f.ZERO : input.getMotion();
             if (input.getInteractRotation() == null) input.setInteractRotation(Vector2f.ZERO);
             if (input.getAnalogMoveVector() == null) input.setAnalogMoveVector(motion);

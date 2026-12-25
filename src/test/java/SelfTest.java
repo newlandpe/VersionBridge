@@ -143,14 +143,14 @@ public class SelfTest {
         check(Bedrock_v671.CODEC, "reject without hashed IDs", out.isEmpty() && reasons.size() == 1);
     }
 
-    /** Палітра з одного блока: хеш повітря сервера -> порядковий ID клієнта 1.19.0. */
+    /** One-block palette: server air hash -> runtime ID for the 1.19.0 client. */
     static void chunkRemap() {
         int air = (int) 3690217760L;
         var mapping = BlockMapping.forProtocol(527);
         var data = ByteBufAllocator.DEFAULT.buffer();
         data.writeByte(9).writeByte(1).writeByte(-4).writeByte(1);
         VarInts.writeInt(data, air);
-        data.writeByte(77); // хвіст (біоми) має лишитися
+        data.writeByte(77); // The trailing data (biomes) must remain.
         var out = ChunkRewriter.rewrite(data, 1, mapping);
         out.skipBytes(4);
         int id = VarInts.readInt(out);
@@ -169,7 +169,7 @@ public class SelfTest {
         return BedrockPacketWrapper.create(id, 0, 0, null, buf);
     }
 
-    /** Заповнює порожні поля значеннями за замовчуванням. */
+    /** Fills empty fields with default values. */
     static <T> T fill(T object) {
         try {
             for (var field : object.getClass().getDeclaredFields()) {
@@ -194,7 +194,7 @@ public class SelfTest {
         }
     }
 
-    /** Обгортка без буфера, як у пакетів, створених самим проксі. */
+    /** A wrapper without a buffer, like packets created by the proxy itself. */
     static BedrockPacketWrapper wrap(BedrockPacket packet) {
         return BedrockPacketWrapper.create(0, 0, 0, packet, null);
     }

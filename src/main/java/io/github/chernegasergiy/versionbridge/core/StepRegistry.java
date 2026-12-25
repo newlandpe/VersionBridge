@@ -4,7 +4,7 @@ import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import java.util.*;
 import java.util.function.Supplier;
 
-/** Ланцюжок версій: кожна старіша версія посилається на наступну новішу. */
+/** Version chain: each older version points to the next newer version. */
 public final class StepRegistry {
     private record Link(int newer, Supplier<ProtocolStep> factory) {
     }
@@ -21,7 +21,7 @@ public final class StepRegistry {
         return this;
     }
 
-    /** Кроки в порядку від клієнта до сервера, або empty, якщо шляху немає. */
+    /** Steps ordered from client to server, or empty if no path exists. */
     public Optional<List<ProtocolStep>> path(int client, int server) {
         List<ProtocolStep> steps = new ArrayList<>();
         for (int version = client; version != server; ) {

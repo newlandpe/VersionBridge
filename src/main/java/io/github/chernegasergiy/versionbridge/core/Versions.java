@@ -13,7 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/** Єдине місце, де перелічено підтримувані версії. */
+/** The single place where supported versions are listed. */
 public final class Versions {
     public static final int SERVER_1_26_70 = 2259;
 
@@ -44,7 +44,7 @@ public final class Versions {
         return registry.register(2225, SERVER_1_26_70, V2225ToV2259::new);
     }
 
-    /** Повний набір кроків від клієнта до сервера. */
+    /** The complete set of steps from client to server. */
     public static Optional<List<ProtocolStep>> steps(int client, int server) {
         return defaults().path(client, server).map(path -> {
             List<ProtocolStep> steps = new ArrayList<>();

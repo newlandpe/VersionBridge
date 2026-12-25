@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Генерує src/main/resources/blocks/<protocol>.bin.gz: хеш стану сервера (1.26.70) -> ID клієнта.
+"""Generates src/main/resources/blocks/<protocol>.bin.gz: server state hash (1.26.70) -> client ID.
 
 Джерела: axolotl-pm/BedrockData (теги bedrock-X.Y.Z) і BedrockBlockUpgradeSchema.
     python3 tools/gen_mappings.py <шлях до BedrockBlockUpgradeSchema> [шлях до canonical_block_states.nbt сервера]
@@ -70,7 +70,7 @@ def le_string(s):
 
 
 def block_hash(name, states):
-    """FNV1a-32 від little-endian NBT, як у blockNetworkIdsHashed."""
+    """FNV1a-32 of little-endian NBT, as used by blockNetworkIdsHashed."""
     out = b"\x0a" + le_string("") + b"\x08" + le_string("name") + le_string(name)
     out += b"\x0a" + le_string("states")
     for key in sorted(states):
@@ -199,9 +199,9 @@ def main():
             total += 1
             matched += server in latest
 
-        # Другий прохід: для нових станів сервера (addedProperties у 1.26.50–1.26.70),
-        # чиє ім'я блока існує у клієнта, підбираємо найближчий стан за збігом властивостей.
-        # Записуємо їх ПІСЛЯ точних пар, щоб BlockMapping.toServer() завжди повертав точний канонічний стан.
+        # Second pass: for new server states (addedProperties in 1.26.50–1.26.70),
+        # whose block name exists on the client, find the closest state by matching properties.
+        # Write them AFTER exact pairs so BlockMapping.toServer() always returns the exact canonical state.
         fallback_pairs = {}
         server_covered = 0
         for s_name, s_states, s_hash in server_palette:

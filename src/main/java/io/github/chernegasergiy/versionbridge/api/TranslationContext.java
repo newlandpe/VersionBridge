@@ -9,15 +9,15 @@ public interface TranslationContext {
 
     int serverProtocol();
 
-    /** Реєстр предметів сервера потрібен обом кодекам. */
+    /** Both codecs need the server's item registry. */
     void itemDefinitions(Collection<ItemDefinition> definitions);
 
-    /** Попередження, яке пишеться в лог один раз за з'єднання. */
+    /** A warning logged once per connection. */
     void warnOnce(String message);
 
-    /** Відключити гравця з поясненням: з цим сервером грати неможливо. */
+    /** Disconnect the player with an explanation that this server cannot be played on. */
     void reject(String reason);
 
-    /** Привести Login старого клієнта до формату, який приймає сервер 1.26. */
+    /** Convert an old client's Login packet to the format accepted by a 1.26 server. */
     void upgradeLogin(LoginPacket login);
 }

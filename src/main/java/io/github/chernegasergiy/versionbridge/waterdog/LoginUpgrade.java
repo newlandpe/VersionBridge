@@ -11,8 +11,8 @@ import org.cloudburstmc.protocol.bedrock.data.auth.TokenPayload;
 import org.cloudburstmc.protocol.bedrock.packet.LoginPacket;
 
 /**
- * Клієнти 1.19 і 1.20 дають проксі лише ланцюжок сертифікатів, а сервер 1.26 читає токен
- * і вимагає всі поля даних клієнта. Підписуємо ключем проксі, тому шифрування не ламається.
+ * Clients 1.19 and 1.20 give the proxy only a certificate chain, while server 1.26 reads a token
+ * and requires all client data fields. We sign with the proxy key, so encryption keeps working.
  */
 final class LoginUpgrade implements Consumer<LoginPacket> {
     private static final String[] STRINGS = {"ArmSize", "CapeData", "CapeId", "DeviceId", "DeviceModel",

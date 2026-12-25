@@ -16,7 +16,7 @@ import java.net.InetSocketAddress;
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
 
-/** Клієнти до 1.19.30 говорять RakNet 10, а сервер 1.26 приймає лише 11. */
+/** Clients before 1.19.30 speak RakNet 10, while server 1.26 accepts only 11. */
 final class BridgedServerInfo extends BedrockServerInfo {
     private static final int RAKNET = 11;
 

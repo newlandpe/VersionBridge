@@ -6,12 +6,12 @@ import org.cloudburstmc.nbt.NbtMapBuilder;
 import org.cloudburstmc.protocol.bedrock.data.ScoreInfo;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 
-/** Пакети, де новіший сервер не заповнює поля, з яких пишуть старіші кодеки. */
+/** Packets where a newer server does not populate fields required by older codecs. */
 final class LegacyFormats {
 
     static List<BedrockPacket> convert(BedrockPacket packet) {
         if (packet instanceof PlayerListPacket list && list.getAction() == null) {
-            // Тепер дія в кожного запису, а старий формат має одну на весь пакет.
+            // The new format has an action per entry, while the old format has one per packet.
             var add = new PlayerListPacket();
             add.setAction(PlayerListPacket.Action.ADD);
             var remove = new PlayerListPacket();

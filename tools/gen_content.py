@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Генерує src/main/resources/content/{items,entities}/<protocol>.txt.gz з axolotl-pm/BedrockData.
+"""Generates src/main/resources/content/{items,entities}/<protocol>.txt.gz from axolotl-pm/BedrockData.
     python3 tools/gen_content.py
 """
 import gzip, io, json, pathlib, urllib.request

@@ -36,7 +36,7 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventoryAct
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 
-/** Предмети, сутності, рецепти та блоки в них, яких не знає старий клієнт. */
+/** Items, entities, recipes, and their blocks that an older client does not know. */
 public final class ContentRemapStep implements ProtocolStep {
     private static final String FALLING_BLOCK = "minecraft:falling_block";
     private static final RecipeUnlockingRequirement ALWAYS_UNLOCKED =
@@ -69,7 +69,7 @@ public final class ContentRemapStep implements ProtocolStep {
             armor.setLeggings(toClient(armor.getLeggings()));
             armor.setBoots(toClient(armor.getBoots()));
         } else if (packet instanceof CreativeContentPacket creative) {
-            // Зберігаємо індекси груп, щоб CreativeItemData.groupId лишався коректним.
+            // Preserve group indexes so CreativeItemData.groupId remains correct.
             creative.getGroups().replaceAll(g -> new CreativeItemGroup(
                     g.getCategory(), g.getName(), g.getIcon() == null ? ItemData.AIR : toClient(g.getIcon())));
             creative.getContents().removeIf(c -> toClient(c.getItem()) == ItemData.AIR);
@@ -208,7 +208,7 @@ public final class ContentRemapStep implements ProtocolStep {
         return mapped;
     }
 
-    /** @return null, якщо предмет або його блок невідомий клієнту (рецепт треба відкинути). */
+    /** @return null if the client does not know the item or its block (the recipe must be dropped). */
     private ItemData remapRecipeItem(ItemData item) {
         if (item == null || item.getDefinition() == null || item.getDefinition().getRuntimeId() == 0) {
             return item;
@@ -278,7 +278,7 @@ public final class ContentRemapStep implements ProtocolStep {
             return ItemData.AIR;
         }
         BlockDefinition block = item.getBlockDefinition();
-        // 0 означає "предмет не є блоком".
+        // 0 means "the item is not a block".
         if (mapping == null || block == null || block.getRuntimeId() == 0) return item;
         if (!mapping.knows(block.getRuntimeId())) return ItemData.AIR;
         return withBlock(item, mapping::toClient);

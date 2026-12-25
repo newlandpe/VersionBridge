@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Потрібні JDK 17+ і libs/Waterdog.jar (https://github.com/WaterdogPE/WaterdogPE/releases)
+# Requires JDK 17+ and libs/Waterdog.jar (https://github.com/WaterdogPE/WaterdogPE/releases)
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf build && mkdir -p build/classes build/test

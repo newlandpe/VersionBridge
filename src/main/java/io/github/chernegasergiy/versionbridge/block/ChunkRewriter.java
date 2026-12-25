@@ -3,7 +3,7 @@ package io.github.chernegasergiy.versionbridge.block;
 import io.netty.buffer.ByteBuf;
 import org.cloudburstmc.protocol.common.util.VarInts;
 
-/** Переписує тільки палітри підчанків; індекси блоків, біоми та block entity копіюються як є. */
+/** Rewrites only subchunk palettes; block indexes, biomes, and block entities are copied as is. */
 public final class ChunkRewriter {
 
     public static ByteBuf rewrite(ByteBuf data, int subChunks, BlockMapping mapping) {

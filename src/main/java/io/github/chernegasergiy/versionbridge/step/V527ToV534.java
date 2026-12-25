@@ -10,7 +10,7 @@ import org.cloudburstmc.protocol.bedrock.packet.AdventureSettingsPacket;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.packet.UpdateAbilitiesPacket;
 
-/** 1.19.0 ще не знає UpdateAbilities: права на політ їдуть в AdventureSettings. */
+/** 1.19.0 does not know UpdateAbilities yet: flight permissions are sent in AdventureSettings. */
 public final class V527ToV534 implements ProtocolStep {
 
     @Override
