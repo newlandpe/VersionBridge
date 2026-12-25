@@ -1,36 +1,35 @@
 # VersionBridge
 
-Плагін WaterdogPE: клієнти **1.19.0–1.26.60** (протоколи `527–2225`) на сервері **1.26.70** (`2259`).
+WaterdogPE plugin: connects **Minecraft Bedrock 1.19.0–1.26.60** clients (protocols `527–2225`) to a **1.26.70** server (`2259`).
 
-## Збірка та встановлення
-1. Покладіть `Waterdog.jar` у `libs/` (збірка з підтримкою кодека `2259`).
-2. `python3 tools/gen_content.py` (списки предметів і сутностей з `axolotl-pm/BedrockData`, потрібен інтернет).
-3. `./build.sh` (компіляція під Java 17+, пакування `build/VersionBridge.jar` і запуск тестів).
-4. Скопіюйте `build/VersionBridge.jar` у `plugins/` WaterdogPE.
+## Build and installation
+1. Place `Waterdog.jar` in `libs/` (a build with codec `2259` support).
+2. Run `python3 tools/gen_content.py` (generates item and entity lists from `axolotl-pm/BedrockData`; requires internet access).
+3. Run `./build.sh` (compiles for Java 17+, packages `build/VersionBridge.jar`, and runs the tests).
+4. Copy `build/VersionBridge.jar` to WaterdogPE's `plugins/` directory.
 
-## Вимоги до сервера
-- версія `1.26.70` (Axolotl-PM `5.53.0`);
-- хешовані ID блоків (`network.block-network-ids-are-hashes: true` у `pocketmine.yml`), інакше гравець відключається з поясненням;
-- приймає логін від проксі (`xbox-auth=off` у `server.properties`);
-- не використовуйте паралельно з `LittleBrother` для тих самих клієнтських версій.
+## Server requirements
+- Version `1.26.70` (Axolotl-PM `5.53.0`).
+- Hashed block IDs enabled (`network.block-network-ids-are-hashes: true` in `pocketmine.yml`); otherwise, players are disconnected with an explanation.
+- Accepts logins from the proxy (`xbox-auth=off` in `server.properties`).
+- Do not run `LittleBrother` alongside this plugin for the same client versions.
 
-## Як це працює
-`BridgeHandler` стоїть на з'єднанні проксі → сервер, тому WaterdogPE бачить лише версію клієнта.
-Формат полів перекладають кодеки CloudburstMC, а зміну змісту — кроки `ProtocolStep`:
+## How it works
+`BridgeHandler` sits on the proxy-to-server connection, so WaterdogPE sees only the client version.
+CloudburstMC codecs translate field formats, while `ProtocolStep` implementations handle content changes:
 
     client → BlockRemapStep → ContentRemapStep → [V527ToV534 → … → V766ToV776 → V786ToV800 → … → V1001ToV2168 → … → V2225ToV2259] → server
 
-- До `1.19.30` плагін сам проводить рукостискання `NetworkSettings` і підключається RakNet 11
-  (для цього сервери з `config.yml` замінюються на `BridgedServerInfo`).
-- `V766ToV776`: для `<= 1.21.50` притримує `StartGame` до `ItemComponent` і вбудовує реєстр предметів у `StartGame`.
-- `V786ToV800`: для `<= 1.21.70` переводить `BiomeDefinitionList` у NBT `definitions`.
-- `V1001ToV2168`: для `<= 1.26.30` розкладає `PlayerList`/`SetScore` на пакетні дії та збирає `CraftingData` у спільний список `craftingData`.
-- `V2225ToV2259`: перевіряє `blockNetworkIdsHashed`, реєструє словник предметів (за ID і назвою), доповнює `LoginPacket` (`ProfileHash` та інші обов'язкові поля `ClientData`), переводить `ChatPacket` → `TextPacket`.
-- `BlockRemapStep`: перекладає чанки, підчанки, `UpdateBlock`, `UpdateSubChunkBlocks`, блокові `LevelEvent` (частинки руйнування/удару) та `LevelSoundEvent`.
-- `ContentRemapStep`: фільтрує невідомі предмети/сутності, перекладає іконки `CreativeItemGroup` та фільтрує/перекладає рецепти `CraftingDataPacket`.
-- Таблиці блоків у `resources/blocks/` генерує `tools/gen_mappings.py` з `axolotl-pm/BedrockData` і `BedrockBlockUpgradeSchema` (`1.26.70`), включно із запасним підбором найближчого стану для `addedProperties` у `1.26.50–1.26.70` (сходи, паркани, повторювачі, риштування тощо). Точні відповідники записуються першими, тож `toServer()` завжди повертає канонічний стан сервера.
+- For clients before `1.19.30`, the plugin performs the `NetworkSettings` handshake itself and connects over RakNet 11. To do this, servers from `config.yml` are replaced with `BridgedServerInfo` instances.
+- `V766ToV776`: for clients at or below `1.21.50`, holds `StartGame` until `ItemComponent` arrives and embeds the item registry in `StartGame`.
+- `V786ToV800`: for clients at or below `1.21.70`, converts `BiomeDefinitionList` to NBT `definitions`.
+- `V1001ToV2168`: for clients at or below `1.26.30`, converts `PlayerList`/`SetScore` from packet-level actions to per-entry actions and combines `CraftingData` into a shared `craftingData` list.
+- `V2225ToV2259`: checks `blockNetworkIdsHashed`, registers the item dictionary by ID and name, fills required `LoginPacket` fields (`ProfileHash` and other `ClientData` fields), and converts `ChatPacket` to `TextPacket`.
+- `BlockRemapStep`: translates chunks, subchunks, `UpdateBlock`, `UpdateSubChunkBlocks`, block-related `LevelEvent` packets (break and hit particles), and `LevelSoundEvent` packets.
+- `ContentRemapStep`: filters unknown items and entities, translates `CreativeItemGroup` icons, and filters/translates `CraftingDataPacket` recipes.
+- `tools/gen_mappings.py` generates block tables in `resources/blocks/` from `axolotl-pm/BedrockData` and `BedrockBlockUpgradeSchema` (`1.26.70`). It also finds the closest matching state for server `addedProperties` introduced in `1.26.50–1.26.70` (stairs, fences, repeaters, scaffolding, and others). Exact matches are written first, so `toServer()` always returns the canonical server state.
 
-## Обмеження
-- невідомий предмет показується як порожній слот (а рецепт із ним пропускається), невідома сутність не створюється;
-- пакети, які не вдалося перекодувати, відкидаються з попередженням у лозі;
-- тести перевіряють перекодування всіх 46 записів `ProtocolVersion` (`527–2225`), але живу гру все одно варто перевірити з реальними клієнтами.
+## Limitations
+- An unknown item appears as an empty slot, and recipes that use it are skipped. Unknown entities are not created.
+- Packets that cannot be decoded or encoded are dropped with a warning in the log.
+- Tests check translation across all 46 `ProtocolVersion` entries (`527–2225`); live gameplay should still be checked with real clients.

@@ -1,26 +1,26 @@
-# Тестовий стенд
+# Test environment
 
-## Складові
-- PocketMine-MP: форк Axolotl-PM `5.53.0` (`1.26.70`, протокол `2259`);
-- у `pocketmine.yml`: секція `network`, ключ `block-network-ids-are-hashes: true` (за замовчуванням `false`);
-- у `server.properties`: `xbox-auth=off`. Порт сервера закрийте фаєрволом для всіх, крім проксі;
-- транспорт бекенду має містити `raknet`;
-- видаліть `LittleBrother.phar` з `plugins/` бекендів, щоб не конфліктував із `VersionBridge`;
-- WaterdogPE з `VersionBridge.jar` у `plugins/` (за потреби діагностики: `java -Dversionbridge.trace=true -jar Waterdog.jar`);
-- клієнти для перевірки: `1.26.31.1` (`1001`), `1.26.40/44` (`2168`), `1.26.50` (`2193`), `1.26.60` (`2225`), а також `1.21.x` / `1.20.80` (`671`) / `1.19.0` (`527`).
+## Components
+- PocketMine-MP: Axolotl-PM fork `5.53.0` (`1.26.70`, protocol `2259`).
+- In `pocketmine.yml`, set `network.block-network-ids-are-hashes: true` under the `network` section (the default is `false`).
+- In `server.properties`, set `xbox-auth=off`. Use the firewall to allow connections to the server port only from the proxy.
+- The backend transport must include `raknet`.
+- Remove `LittleBrother.phar` from backend `plugins/` directories to avoid conflicts with `VersionBridge`.
+- Run WaterdogPE with `VersionBridge.jar` in `plugins/`. For diagnostics, use `java -Dversionbridge.trace=true -jar Waterdog.jar`.
+- Clients to test: `1.26.31.1` (`1001`), `1.26.40/44` (`2168`), `1.26.50` (`2193`), `1.26.60` (`2225`), plus `1.21.x`, `1.20.80` (`671`), and `1.19.0` (`527`).
 
-Трасування пише лише назви пакетів. Вмикайте його тільки на стенді: лог росте дуже швидко.
+Tracing logs packet names only. Enable it only in the test environment because the log grows very quickly.
 
-## Вхід і гра (для кожного клієнта)
-- [ ] логін, на сервері правильні нік і скін (`ProfileHash` і обов'язкові поля `ClientData`)
-- [ ] ресурспаки: екран завантаження завершується
-- [ ] спавн: є `StartGame` та `ItemComponent`, чанки видно (сходи/паркани/повторювачі не є `info_update`)
-- [ ] інвентар, креатив (групи й іконки) та інші гравці (`AddPlayerPacket`) відкриваються без крашу
-- [ ] крафт: рецепти присутні, верстак працює без відключення
-- [ ] список гравців, скорборд і кольори біомів
-- [ ] ламання і ставлення блока в survival і creative, коректні частинки й звуки
-- [ ] перехід на другий сервер (`lobby-1` ↔ `survival-1`) і назад
-- [ ] сервер без хешованих ID: гравець бачить причину відмови
+## Login and gameplay (for each client)
+- [ ] Log in; verify the server shows the correct username and skin (`ProfileHash` and required `ClientData` fields).
+- [ ] Resource packs: the loading screen completes.
+- [ ] Spawn: `StartGame` and `ItemComponent` arrive, and chunks are visible (stairs, fences, and repeaters do not appear as `info_update`).
+- [ ] Inventory, creative mode (groups and icons), and other players (`AddPlayerPacket`) load without a crash.
+- [ ] Crafting: recipes are present, and the crafting table works without disconnecting.
+- [ ] Player list, scoreboard, and biome colors work.
+- [ ] Break and place blocks in survival and creative; verify particles and sounds.
+- [ ] Switch to a second server (`lobby-1` ↔ `survival-1`) and back.
+- [ ] With a server that does not use hashed IDs, the player sees the reason for the rejection.
 
-## Що зберегти, коли щось падає
-Версію клієнта, дію перед збоєм, лог проксі (останні 200 рядків трасування) і лог сервера.
+## What to save when something fails
+Record the client version, the action immediately before the failure, the proxy log (the last 200 tracing lines), and the server log.
