@@ -3,32 +3,28 @@ package io.github.chernegasergiy.versionbridge.step;
 import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.netty.util.ReferenceCountUtil;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.function.Consumer;
 import org.cloudburstmc.math.vector.Vector2f;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.data.AuthoritativeMovementMode;
 import org.cloudburstmc.protocol.bedrock.data.ClientPlayMode;
 import org.cloudburstmc.protocol.bedrock.data.InputInteractionModel;
-import org.cloudburstmc.protocol.bedrock.packet.*;
+import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
+import org.cloudburstmc.protocol.bedrock.packet.ChatPacket;
+import org.cloudburstmc.protocol.bedrock.packet.ItemComponentPacket;
+import org.cloudburstmc.protocol.bedrock.packet.LoginPacket;
+import org.cloudburstmc.protocol.bedrock.packet.PlayerAuthInputPacket;
+import org.cloudburstmc.protocol.bedrock.packet.RequestChunkRadiusPacket;
+import org.cloudburstmc.protocol.bedrock.packet.RequestNetworkSettingsPacket;
+import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket;
+import org.cloudburstmc.protocol.bedrock.packet.TextPacket;
 
-/** 1.20.80 (і все, що приведене до неї) ↔ 1.26.60. */
-public final class V671ToV2225 implements ProtocolStep {
-    private static final int HOLD_LIMIT = 2048;
-
-    private StartGamePacket startGame;
+/** 1.26.60 ↔ 1.26.70 (і точка входу/виходу до сервера 1.26.70 для всіх старіших клієнтів). */
+public final class V2225ToV2259 implements ProtocolStep {
     private boolean rejected;
-    private final List<BedrockPacket> held = new ArrayList<>();
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
-        for (BedrockPacket converted : LegacyFormats.convert(packet)) {
-            deliver(converted, context, out);
-        }
-    }
-
-    private void deliver(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         if (rejected) {
             ReferenceCountUtil.release(packet);
             return;
@@ -44,32 +40,17 @@ public final class V671ToV2225 implements ProtocolStep {
             start.setAuthoritativeMovementMode(AuthoritativeMovementMode.SERVER);
             // Без цього клієнт не надсилає дії ламання в PlayerAuthInput.
             start.setServerAuthoritativeBlockBreaking(true);
-            // У 1.20 предмети їдуть у StartGame, у 1.26 — окремим пакетом після нього.
-            startGame = start;
-            return;
-        }
-        if (startGame == null) {
-            out.accept(packet);
-            return;
-        }
-        if (packet instanceof ItemComponentPacket items) {
+        } else if (packet instanceof ItemComponentPacket items) {
+            // Реєстр предметів сервера потрібен обом кодекам для всіх версій 527..2225.
             context.itemDefinitions(items.getItems());
-            startGame.setItemDefinitions(new ArrayList<>(items.getItems()));
-            out.accept(startGame);
-            startGame = null;
-            ItemComponentPacket components = new ItemComponentPacket();
-            items.getItems().stream()
-                    .filter(item -> item.isComponentBased() && item.getComponentData() != null)
-                    .forEach(components.getItems()::add);
-            out.accept(components);
-            held.forEach(out);
-            held.clear();
-        } else if (held.size() < HOLD_LIMIT) {
-            held.add(packet);
-        } else {
-            context.warnOnce("Сервер не надіслав реєстр предметів після StartGame");
-            ReferenceCountUtil.release(packet);
+        } else if (packet instanceof ChatPacket chat) {
+            TextPacket text = convertChat(chat);
+            if (text != null) {
+                out.accept(text);
+            }
+            return;
         }
+        out.accept(packet);
     }
 
     @Override
@@ -78,14 +59,14 @@ public final class V671ToV2225 implements ProtocolStep {
             request.setProtocolVersion(context.serverProtocol());
         } else if (packet instanceof LoginPacket login) {
             login.setProtocolVersion(context.serverProtocol());
-            // Ланцюжок сертифікатів сервер 1.26 не читає: потрібен токен і повні дані клієнта.
+            // Оновлюємо автентифікацію та доповнюємо обов'язкові поля clientData для сервера 1.26.70.
             context.upgradeLogin(login);
         } else if (packet instanceof RequestChunkRadiusPacket radius && radius.getMaxRadius() == 0) {
             radius.setMaxRadius(radius.getRadius()); // поле з'явилося в 1.19.80
         } else if (packet instanceof PlayerAuthInputPacket input) {
             if (input.getPlayMode() == null) input.setPlayMode(ClientPlayMode.NORMAL);
             if (input.getInputInteractionModel() == null) input.setInputInteractionModel(InputInteractionModel.CROSSHAIR);
-            // Поля, яких клієнт 1.20 не знає.
+            // Поля, яких старіші клієнти не знають.
             Vector2f motion = input.getMotion() == null ? Vector2f.ZERO : input.getMotion();
             if (input.getInteractRotation() == null) input.setInteractRotation(Vector2f.ZERO);
             if (input.getAnalogMoveVector() == null) input.setAnalogMoveVector(motion);
@@ -95,9 +76,26 @@ public final class V671ToV2225 implements ProtocolStep {
         out.accept(packet);
     }
 
-    @Override
-    public void close() {
-        held.forEach(ReferenceCountUtil::release);
-        held.clear();
+    private static TextPacket convertChat(ChatPacket chat) {
+        ChatPacket.SignedChat signed = chat.getSignedChat();
+        if (signed == null) {
+            return null;
+        }
+        String message = signed.getRedactedText();
+        if (message == null || message.isEmpty()) {
+            message = signed.getScanText();
+        }
+        if (message == null || message.isEmpty()) {
+            return null;
+        }
+        String author = signed.getAuthorName() == null ? "" : signed.getAuthorName();
+        TextPacket text = new TextPacket();
+        text.setType(author.isEmpty() ? TextPacket.Type.RAW : TextPacket.Type.CHAT);
+        text.setSourceName(author);
+        text.setMessage(message);
+        text.setNeedsTranslation(false);
+        text.setXuid("");
+        text.setPlatformChatId("");
+        return text;
     }
 }

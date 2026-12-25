@@ -8,7 +8,11 @@ import java.util.zip.GZIPInputStream;
 
 /** Назви предметів або сутностей, які знає клієнт певної версії. */
 public final class KnownContent {
-    private static final int[] TABLES = {527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671};
+    private static final int[] TABLES = {
+            527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671,
+            685, 712, 729, 748, 766, 776, 786, 800, 818, 819, 844, 859, 898,
+            924, 944, 975, 1001, 2168, 2193, 2225
+    };
     private final Set<String> names;
 
     private KnownContent(Set<String> names) {

@@ -6,7 +6,7 @@ import org.cloudburstmc.nbt.NbtMapBuilder;
 import org.cloudburstmc.protocol.bedrock.data.ScoreInfo;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 
-/** Пакети, де сервер 1.26 не заповнює поля, з яких пише кодек 1.19 і 1.20. */
+/** Пакети, де новіший сервер не заповнює поля, з яких пишуть старіші кодеки. */
 final class LegacyFormats {
 
     static List<BedrockPacket> convert(BedrockPacket packet) {
@@ -38,8 +38,11 @@ final class LegacyFormats {
             return set.getInfos().isEmpty() ? List.of(remove)
                     : remove.getInfos().isEmpty() ? List.of(set) : List.of(remove, set);
         }
-        if (packet instanceof BiomeDefinitionListPacket biomes && biomes.getDefinitions() == null
-                && biomes.getBiomes() != null) {
+        return List.of(packet);
+    }
+
+    static void convertBiomes(BiomeDefinitionListPacket biomes) {
+        if (biomes.getDefinitions() == null && biomes.getBiomes() != null) {
             NbtMapBuilder root = NbtMap.builder();
             biomes.getBiomes().getDefinitions().forEach((name, biome) -> root.putCompound(name, NbtMap.builder()
                     .putFloat("temperature", biome.getTemperature())
@@ -50,7 +53,6 @@ final class LegacyFormats {
                     .build()));
             biomes.setDefinitions(root.build());
         }
-        return List.of(packet);
     }
 
     private LegacyFormats() {

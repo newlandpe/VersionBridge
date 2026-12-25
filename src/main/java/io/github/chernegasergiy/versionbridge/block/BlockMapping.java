@@ -2,14 +2,18 @@ package io.github.chernegasergiy.versionbridge.block;
 
 import java.io.*;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.GZIPInputStream;
 
 /** Таблиця "хеш блока сервера -> ID клієнта" і зворотна. */
 public final class BlockMapping {
-    private static final int[] TABLES = {527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671};
+    private static final int[] TABLES = {
+            527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671,
+            685, 712, 729, 748, 766, 776, 786, 800, 818, 819, 844, 859, 898,
+            924, 944, 975, 1001, 2168, 2193, 2225
+    };
     private static final Map<Integer, BlockMapping> CACHE = new ConcurrentHashMap<>();
 
     private final Map<Integer, Integer> toClient = new HashMap<>();
@@ -33,7 +37,8 @@ public final class BlockMapping {
         }
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(resource)))) {
             fallback = in.readInt();
-            Map<Integer, Integer> pairs = new TreeMap<>();
+            // Читаємо у порядку запису: спершу точні відповідники, потім запасні для нових станів сервера.
+            Map<Integer, Integer> pairs = new LinkedHashMap<>();
             for (int i = in.readInt(); i > 0; i--) {
                 pairs.put(in.readInt(), in.readInt());
             }

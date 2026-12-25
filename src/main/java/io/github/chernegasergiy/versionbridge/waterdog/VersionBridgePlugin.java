@@ -17,7 +17,7 @@ public final class VersionBridgePlugin extends Plugin {
     public void onEnable() {
         wrapServers();
         getProxy().getEventManager().subscribe(ServerConnectedEvent.class, this::onConnected);
-        getLogger().info("VersionBridge: клієнти 1.19.x і 1.20.x -> сервери 1.26.60");
+        getLogger().info("VersionBridge: клієнти 1.19.0–1.26.60 -> сервери 1.26.70");
     }
 
     /** Сервери з config.yml замінюються на такі, що вміють RakNet 11 для старих клієнтів. */
@@ -34,7 +34,7 @@ public final class VersionBridgePlugin extends Plugin {
     private void onConnected(ServerConnectedEvent event) {
         ProxiedPlayer player = event.getPlayer();
         ProtocolVersion client = player.getProtocol();
-        ProtocolVersion server = ProtocolVersion.MINECRAFT_PE_1_26_60;
+        ProtocolVersion server = ProtocolVersion.MINECRAFT_PE_1_26_70;
         if (client.getProtocol() >= server.getProtocol()
                 || !(event.getConnection() instanceof BedrockClientConnection connection)) {
             return;
