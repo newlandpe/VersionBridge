@@ -5,10 +5,14 @@ import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.block.ChunkRewriter;
 import io.netty.buffer.ByteBuf;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.data.BlockChangeEntry;
+import org.cloudburstmc.protocol.bedrock.data.LevelEvent;
+import org.cloudburstmc.protocol.bedrock.data.SoundEvent;
 import org.cloudburstmc.protocol.bedrock.data.SubChunkData;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
@@ -17,6 +21,27 @@ import org.cloudburstmc.protocol.bedrock.packet.*;
 
 /** Стоїть найближче до клієнта: перекладає ID блоків у палітру його версії. */
 public final class BlockRemapStep implements ProtocolStep {
+    private static final Set<LevelEvent> BLOCK_LEVEL_EVENTS = EnumSet.of(
+            LevelEvent.PARTICLE_DESTROY_BLOCK,
+            LevelEvent.PARTICLE_DESTROY_BLOCK_NO_SOUND,
+            LevelEvent.PARTICLE_BREAK_BLOCK_DOWN,
+            LevelEvent.PARTICLE_BREAK_BLOCK_UP,
+            LevelEvent.PARTICLE_BREAK_BLOCK_NORTH,
+            LevelEvent.PARTICLE_BREAK_BLOCK_SOUTH,
+            LevelEvent.PARTICLE_BREAK_BLOCK_WEST,
+            LevelEvent.PARTICLE_BREAK_BLOCK_EAST
+    );
+    private static final Set<SoundEvent> BLOCK_SOUND_EVENTS = EnumSet.of(
+            SoundEvent.PLACE,
+            SoundEvent.BREAK,
+            SoundEvent.BREAK_BLOCK,
+            SoundEvent.HIT,
+            SoundEvent.STEP,
+            SoundEvent.FALL,
+            SoundEvent.LAND,
+            SoundEvent.ITEM_USE_ON
+    );
+
     private BlockMapping mapping;
 
     @Override
@@ -49,6 +74,23 @@ public final class BlockRemapStep implements ProtocolStep {
             } else if (packet instanceof UpdateSubChunkBlocksPacket update) {
                 remap(update.getStandardBlocks());
                 remap(update.getExtraBlocks());
+            } else if (packet instanceof LevelEventPacket event && event.getType() instanceof LevelEvent levelEvent) {
+                if (BLOCK_LEVEL_EVENTS.contains(levelEvent)) {
+                    event.setData(mapping.toClient(event.getData()));
+                } else if (levelEvent == LevelEvent.PARTICLE_CRACK_BLOCK) {
+                    int data = event.getData();
+                    if (context.clientProtocol() >= 582) {
+                        event.setData(mapping.toClient(data));
+                    } else {
+                        int face = data & 0xFF000000;
+                        event.setData(face | (mapping.toClient(data & 0x00FFFFFF) & 0x00FFFFFF));
+                    }
+                }
+            } else if (packet instanceof LevelSoundEventPacket sound
+                    && sound.getExtraData() != -1
+                    && sound.getSound() != null
+                    && BLOCK_SOUND_EVENTS.contains(sound.getSound())) {
+                sound.setExtraData(mapping.toClient(sound.getExtraData()));
             }
         }
         out.accept(packet);
