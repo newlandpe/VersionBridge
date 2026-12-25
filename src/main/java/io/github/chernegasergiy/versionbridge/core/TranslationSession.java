@@ -232,7 +232,16 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     }
 
     @Override
-    public void itemDefinitions(Collection<ItemDefinition> definitions) {
+    public void serverItemDefinitions(Collection<ItemDefinition> definitions) {
+        serverHelper.setItemDefinitions(itemRegistry(definitions));
+    }
+
+    @Override
+    public void clientItemDefinitions(Collection<ItemDefinition> definitions) {
+        clientHelper.setItemDefinitions(itemRegistry(definitions));
+    }
+
+    private static DefinitionRegistry<ItemDefinition> itemRegistry(Collection<ItemDefinition> definitions) {
         Map<Integer, ItemDefinition> byId = new HashMap<>();
         Map<String, ItemDefinition> byName = new HashMap<>();
         definitions.forEach(d -> {
@@ -241,9 +250,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 byName.put(d.getIdentifier(), d);
             }
         });
-        DefinitionRegistry<ItemDefinition> registry = itemRegistry(byId, byName);
-        clientHelper.setItemDefinitions(registry);
-        serverHelper.setItemDefinitions(registry);
+        return itemRegistry(byId, byName);
     }
 
     private static BedrockCodecHelper newHelper(BedrockCodec codec) {

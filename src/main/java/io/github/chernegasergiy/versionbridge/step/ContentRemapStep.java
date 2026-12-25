@@ -4,6 +4,7 @@ import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.content.KnownContent;
+import io.github.chernegasergiy.versionbridge.content.KnownItems;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -11,6 +12,7 @@ import java.util.function.UnaryOperator;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
+import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataMap;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
@@ -46,6 +48,9 @@ public final class ContentRemapStep implements ProtocolStep {
     private BlockMapping mapping;
     private KnownContent items;
     private KnownContent entities;
+    private KnownItems itemPalette;
+    private final java.util.Map<String, ItemDefinition> serverItems = new java.util.HashMap<>();
+    private final java.util.Map<String, ItemDefinition> clientItems = new java.util.HashMap<>();
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
@@ -54,8 +59,25 @@ public final class ContentRemapStep implements ProtocolStep {
             mapping = start.isBlockNetworkIdsHashed() ? BlockMapping.forProtocol(context.clientProtocol()) : null;
             items = KnownContent.load("items", context.clientProtocol());
             entities = KnownContent.load("entities", context.clientProtocol());
+            itemPalette = KnownItems.load(context.clientProtocol());
+            serverItems.clear();
+            clientItems.clear();
+            if (start.getItemDefinitions() != null && !start.getItemDefinitions().isEmpty()) {
+                installServerItems(start.getItemDefinitions(), context);
+                List<ItemDefinition> target = mapItemDefinitions(start.getItemDefinitions());
+                start.setItemDefinitions(target);
+                installClientItems(target, context);
+            }
             if (items == null || entities == null) {
                 context.warnOnce("Немає списків предметів/сутностей: запустіть tools/gen_content.py і перезберіть");
+            }
+        } else if (packet instanceof ItemComponentPacket components) {
+            if (!components.getItems().isEmpty()) {
+                installServerItems(components.getItems(), context);
+                List<ItemDefinition> target = mapItemDefinitions(components.getItems());
+                components.getItems().clear();
+                components.getItems().addAll(target);
+                installClientItems(target, context);
             }
         } else if (packet instanceof InventoryContentPacket content) {
             content.getContents().replaceAll(this::toClient);
@@ -88,9 +110,9 @@ public final class ContentRemapStep implements ProtocolStep {
             if (FALLING_BLOCK.equals(entity.getIdentifier())) {
                 fallingBlocks.add(entity.getRuntimeEntityId());
             }
-            remapMetadata(entity.getMetadata(), entity.getRuntimeEntityId());
+            remapMetadata(entity.getMetadata(), entity.getRuntimeEntityId(), context.clientProtocol());
         } else if (packet instanceof SetEntityDataPacket data) {
-            remapMetadata(data.getMetadata(), data.getRuntimeEntityId());
+            remapMetadata(data.getMetadata(), data.getRuntimeEntityId(), context.clientProtocol());
         }
         out.accept(packet);
     }
@@ -256,7 +278,11 @@ public final class ContentRemapStep implements ProtocolStep {
                 toServer(a.getFromItem()), toServer(a.getToItem()), a.getStackNetworkId()));
     }
 
-    private void remapMetadata(EntityDataMap metadata, long entity) {
+    private void remapMetadata(EntityDataMap metadata, long entity, int clientProtocol) {
+        // Added after 1.21.50; older codec helpers throw while encoding this metadata key.
+        if (clientProtocol < 766) {
+            metadata.remove(EntityDataTypes.VISIBLE_MOB_EFFECTS);
+        }
         if (mapping == null) return;
         for (var entry : metadata.entrySet()) {
             if (entry.getValue() instanceof BlockDefinition block) {
@@ -273,9 +299,14 @@ public final class ContentRemapStep implements ProtocolStep {
         if (item == null || item.getDefinition() == null || item.getDefinition().getRuntimeId() == 0) {
             return item;
         }
+        String identifier = item.getDefinition().getIdentifier();
         if (items != null && !item.getDefinition().isComponentBased()
-                && !items.contains(item.getDefinition().getIdentifier())) {
+                && !items.contains(identifier)) {
             return ItemData.AIR;
+        }
+        ItemDefinition targetDefinition = clientItems.get(identifier);
+        if (targetDefinition != null && targetDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
+            item = item.toBuilder().definition(targetDefinition).build();
         }
         BlockDefinition block = item.getBlockDefinition();
         // 0 means "the item is not a block".
@@ -285,11 +316,45 @@ public final class ContentRemapStep implements ProtocolStep {
     }
 
     private ItemData toServer(ItemData item) {
-        if (mapping == null || item == null || item.getBlockDefinition() == null
-                || item.getBlockDefinition().getRuntimeId() == 0) {
-            return item;
+        if (item == null || item.getDefinition() == null) return item;
+        ItemDefinition serverDefinition = serverItems.get(item.getDefinition().getIdentifier());
+        if (serverDefinition == null && items != null && !item.getDefinition().isComponentBased()
+                && !items.contains(item.getDefinition().getIdentifier())) return ItemData.AIR;
+        if (serverDefinition != null && serverDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
+            item = item.toBuilder().definition(serverDefinition).build();
         }
+        if (mapping == null || item.getBlockDefinition() == null || item.getBlockDefinition().getRuntimeId() == 0) return item;
         return withBlock(item, mapping::toServer);
+    }
+
+    private void installServerItems(List<ItemDefinition> definitions, TranslationContext context) {
+        serverItems.clear();
+        for (ItemDefinition definition : definitions) {
+            if (definition.getIdentifier() != null) serverItems.put(definition.getIdentifier(), definition);
+        }
+        context.serverItemDefinitions(definitions);
+    }
+
+    private List<ItemDefinition> mapItemDefinitions(List<ItemDefinition> definitions) {
+        List<ItemDefinition> target = new ArrayList<>(definitions.size());
+        for (ItemDefinition definition : definitions) {
+            String identifier = definition.getIdentifier();
+            if (identifier == null || (items != null && !definition.isComponentBased() && !items.contains(identifier))) {
+                continue;
+            }
+            Integer runtimeId = itemPalette == null ? null : itemPalette.runtimeId(identifier);
+            if (itemPalette != null && runtimeId == null && !definition.isComponentBased()) continue;
+            int id = runtimeId == null ? definition.getRuntimeId() : runtimeId;
+            ItemDefinition mapped = new SimpleItemDefinition(identifier, id, definition.getVersion(),
+                    definition.isComponentBased(), definition.getComponentData());
+            clientItems.put(identifier, mapped);
+            target.add(mapped);
+        }
+        return target;
+    }
+
+    private void installClientItems(List<ItemDefinition> definitions, TranslationContext context) {
+        context.clientItemDefinitions(definitions);
     }
 
     private static ItemData withBlock(ItemData item, UnaryOperator<Integer> map) {

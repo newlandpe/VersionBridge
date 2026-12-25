@@ -42,7 +42,7 @@ public final class V2225ToV2259 implements ProtocolStep {
             start.setServerAuthoritativeBlockBreaking(true);
         } else if (packet instanceof ItemComponentPacket items) {
             // Both codecs need the server item registry for all versions 527..2225.
-            context.itemDefinitions(items.getItems());
+            context.serverItemDefinitions(items.getItems());
         } else if (packet instanceof ChatPacket chat) {
             TextPacket text = convertChat(chat);
             if (text != null) {

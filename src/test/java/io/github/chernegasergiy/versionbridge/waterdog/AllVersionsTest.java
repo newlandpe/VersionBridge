@@ -17,6 +17,7 @@ import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.data.*;
+import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.auth.TokenPayload;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
@@ -62,6 +63,13 @@ public class AllVersionsTest {
                 System.out.println("FAIL " + version.name() + " (" + protocol + ") " + e);
                 e.printStackTrace(System.out);
             }
+        }
+        try {
+            itemRuntimeIds();
+        } catch (Throwable e) {
+            failures++;
+            System.out.println("FAIL item runtime ID mapping " + e);
+            e.printStackTrace(System.out);
         }
         System.out.println("Checked " + checked + " protocol entries, failures=" + failures);
         System.exit(failures == 0 ? 0 : 1);
@@ -118,6 +126,37 @@ public class AllVersionsTest {
                 "oak_stairs none не повертається у канонічний стан сервера");
     }
 
+    static void itemRuntimeIds() {
+        var clientCodec = ProtocolVersion.MINECRAFT_PE_1_19_80.getCodec();
+        var serverCodec = ProtocolVersion.MINECRAFT_PE_1_26_70.getCodec();
+        var session = new TranslationSession(clientCodec, serverCodec,
+                Versions.steps(582, 2259).orElseThrow(), ignored -> {});
+        var start = fill(new StartGamePacket());
+        start.setBlockNetworkIdsHashed(true);
+        sendClient(session, start).forEach(BedrockPacketWrapper::release);
+
+        var serverStone = new SimpleItemDefinition("minecraft:stone", 99, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var itemComponents = new ItemComponentPacket();
+        itemComponents.getItems().add(serverStone);
+        var definitions = sendClient(session, itemComponents);
+        require(definitions.size() == 2, "StartGame + ItemComponent не пройшли зіставлення runtime ID");
+        var decodedStart = (StartGamePacket) decodeClient(clientCodec, definitions.get(0));
+        require(decodedStart.getItemDefinitions().size() == 1
+                        && decodedStart.getItemDefinitions().get(0).getRuntimeId() == 1,
+                "minecraft:stone не отримав runtime ID протоколу 582");
+        definitions.forEach(BedrockPacketWrapper::release);
+
+        var content = new InventoryContentPacket();
+        content.setContainerId(org.cloudburstmc.protocol.bedrock.data.inventory.ContainerId.INVENTORY);
+        content.getContents().add(ItemData.builder().definition(serverStone).count(1).build());
+        var inventory = sendClient(session, content);
+        require(inventory.size() == 1, "InventoryContent зник після зіставлення runtime ID");
+        var decodedInventory = (InventoryContentPacket) decodeClient(clientCodec, inventory.get(0));
+        require(decodedInventory.getContents().get(0).getDefinition().getRuntimeId() == 1,
+                "інвентар не зіставив runtime ID за identifier");
+        inventory.forEach(BedrockPacketWrapper::release);
+    }
+
     static void packets(ProtocolVersion version) {
         int protocol = version.getProtocol();
         BedrockCodec clientCodec = version.getCodec();
@@ -148,6 +187,17 @@ public class AllVersionsTest {
             iOut.forEach(p -> decodeClient(clientCodec, p));
             iOut.forEach(BedrockPacketWrapper::release);
         }
+
+        // Metadata introduced after 1.21.50 must not break older client codecs.
+        var metadata = new SetEntityDataPacket();
+        metadata.setRuntimeEntityId(42);
+        metadata.getMetadata().put(EntityDataTypes.VISIBLE_MOB_EFFECTS, 0L);
+        var metadataOut = sendClient(session, metadata);
+        require(metadataOut.size() == 1, "SetEntityData відкинуто: " + warnings);
+        var decodedMetadata = (SetEntityDataPacket) decodeClient(clientCodec, metadataOut.get(0));
+        metadataOut.forEach(BedrockPacketWrapper::release);
+        require(decodedMetadata.getMetadata().containsKey(EntityDataTypes.VISIBLE_MOB_EFFECTS) == (protocol >= 766),
+                "VISIBLE_MOB_EFFECTS некоректно перекладено для протоколу " + protocol);
 
         // PlayerList
         var list = new PlayerListPacket();

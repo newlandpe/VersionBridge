@@ -9,8 +9,9 @@ public interface TranslationContext {
 
     int serverProtocol();
 
-    /** Both codecs need the server's item registry. */
-    void itemDefinitions(Collection<ItemDefinition> definitions);
+    /** Installs each side's item registry for packet decoding and encoding. */
+    void serverItemDefinitions(Collection<ItemDefinition> definitions);
+    void clientItemDefinitions(Collection<ItemDefinition> definitions);
 
     /** A warning logged once per connection. */
     void warnOnce(String message);

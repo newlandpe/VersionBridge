@@ -9,9 +9,9 @@ import java.util.zip.GZIPInputStream;
 /** Names of items or entities known to a client at a given version. */
 public final class KnownContent {
     private static final int[] TABLES = {
-            527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671,
-            685, 712, 729, 748, 766, 776, 786, 800, 818, 819, 844, 859, 898,
-            924, 944, 975, 1001, 2168, 2193, 2225
+            527, 534, 544, 545, 554, 557, 560, 567, 568, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671,
+            685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 843, 844, 859, 860, 898,
+            924, 944, 975, 1001, 2168, 2169, 2193, 2225, 2259
     };
     private final Set<String> names;
 

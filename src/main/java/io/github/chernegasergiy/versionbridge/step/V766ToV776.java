@@ -31,7 +31,7 @@ public final class V766ToV776 implements ProtocolStep {
             return;
         }
         if (packet instanceof ItemComponentPacket items) {
-            context.itemDefinitions(items.getItems());
+            context.serverItemDefinitions(items.getItems());
             startGame.setItemDefinitions(new ArrayList<>(items.getItems()));
             out.accept(startGame);
             startGame = null;

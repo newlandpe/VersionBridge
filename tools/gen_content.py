@@ -1,75 +1,61 @@
 #!/usr/bin/env python3
-"""Generates src/main/resources/content/{items,entities}/<protocol>.txt.gz from axolotl-pm/BedrockData.
-    python3 tools/gen_content.py
-"""
-import gzip, io, json, pathlib, urllib.request
+"""Generate exact item and entity palettes for every supported Bedrock protocol."""
+import gzip
+import json
+import pathlib
+import urllib.request
 
-VERSIONS = {
-    527: "1.19.0", 534: "1.19.10", 544: "1.19.20", 554: "1.19.30", 557: "1.19.40",
-    560: "1.19.50", 567: "1.19.60", 575: "1.19.70", 582: "1.19.80", 589: "1.20.0",
-    594: "1.20.10", 618: "1.20.30", 622: "1.20.40", 630: "1.20.50", 649: "1.20.60",
-    662: "1.20.70", 671: "1.20.80",
-    685: "1.21.0", 712: "1.21.20", 729: "1.21.30", 748: "1.21.40", 766: "1.21.50",
-    776: "1.21.60", 786: "1.21.70", 800: "1.21.80", 818: "1.21.90", 819: "1.21.93",
-    844: "1.21.111", 859: "1.21.120", 898: "1.21.130",
-    924: "1.26.0", 944: "1.26.10", 975: "1.26.20", 1001: "1.26.30",
-    2168: "1.26.40", 2193: "1.26.50", 2225: "1.26.60",
+PALETTE_BUILDS = {
+    527: "1.19.1.01", 534: "1.19.10.03", 544: "1.19.20.02", 545: "1.19.21.01",
+    554: "1.19.30.04", 557: "1.19.40.02", 560: "1.19.50.02", 567: "1.19.62.01",
+    568: "1.19.63.01", 575: "1.19.70.02", 582: "1.19.80.02", 589: "1.20.0.01",
+    594: "1.20.11.01", 618: "1.20.30.02",
+    622: "1.20.40.01", 630: "1.20.50.03", 649: "1.20.61.01", 662: "1.20.71.01",
+    671: "1.20.80.05", 685: "1.21.0.03", 686: "1.21.2.02", 712: "1.21.20.03",
+    729: "1.21.30.03",
+    748: "1.21.42.01", 766: "1.21.50.10", 776: "1.21.60.10", 786: "1.21.70.04",
+    800: "1.21.80.3", 818: "1.21.90.3", 819: "1.21.93.1", 827: "1.21.100.6",
+    843: "1.21.111.1", 844: "1.21.111.1", 859: "1.21.120.4", 860: "1.21.124.2",
+    898: "1.21.130.3", 924: "1.26.0.2", 944: "1.26.10.4",
+    975: "1.26.20.5", 1001: "1.26.30.5", 2168: "1.26.40.8", 2169: "1.26.45.1",
+    2193: "1.26.51.1", 2225: "1.26.60.6", 2259: "1.26.70.3",
 }
-URL = "https://raw.githubusercontent.com/axolotl-pm/BedrockData/bedrock-{}/{}"
+BASE_URL = "https://raw.githubusercontent.com/mc-zuri/bedrock-data/main/release/{}/{}.json.gz"
+VERSIONS_URL = "https://raw.githubusercontent.com/mc-zuri/bedrock-data/main/versions.json"
+ROOT = pathlib.Path(__file__).parent.parent / "src/main/resources/content"
 
 
-def varint(f):
-    result = shift = 0
-    while True:
-        b = f.read(1)[0]
-        result |= (b & 0x7F) << shift
-        if not b & 0x80:
-            return result
-        shift += 7
+def fetch_json(build, name):
+    url = BASE_URL.format(build, name)
+    with urllib.request.urlopen(url) as response:
+        return json.loads(gzip.decompress(response.read()))
 
 
-def signed(f):
-    n = varint(f)
-    return (n >> 1) ^ -(n & 1)
-
-
-def text(f):
-    return f.read(varint(f)).decode()
-
-
-def payload(f, tag):
-    if tag == 1:
-        return f.read(1)[0]
-    if tag == 3:
-        return signed(f)
-    if tag == 8:
-        return text(f)
-    if tag == 9:
-        kind = f.read(1)[0]
-        return [payload(f, kind) for _ in range(signed(f))]
-    if tag == 10:
-        out = {}
-        while (child := f.read(1)[0]) != 0:
-            name = text(f)
-            out[name] = payload(f, child)
-        return out
-    raise ValueError(f"unexpected NBT tag {tag}")
-
-
-def fetch(release, name):
-    return urllib.request.urlopen(URL.format(release, name)).read()
-
-
-def save(kind, protocol, names):
-    out = pathlib.Path(__file__).parent.parent / "src/main/resources/content" / kind
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{protocol}.txt.gz").write_bytes(gzip.compress("\n".join(sorted(names)).encode(), mtime=0))
+def save_names(kind, protocol, names):
+    directory = ROOT / kind
+    directory.mkdir(parents=True, exist_ok=True)
+    names = list(names)
+    payload = "\n".join(sorted(names)).encode()
+    (directory / f"{protocol}.txt.gz").write_bytes(gzip.compress(payload, mtime=0))
     print(protocol, kind, len(names))
 
 
-for protocol, release in VERSIONS.items():
-    save("items", protocol, json.loads(fetch(release, "required_item_list.json")))
-    f = io.BytesIO(fetch(release, "entity_identifiers.nbt"))
-    tag = f.read(1)[0]
-    text(f)
-    save("entities", protocol, [e["id"] for e in payload(f, tag)["idlist"]])
+def save_item_ids(protocol, items):
+    directory = ROOT / "item-runtime-ids"
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = "".join(f"{item['name']}\t{item['id']}\n" for item in sorted(items, key=lambda item: item["name"]))
+    (directory / f"{protocol}.txt.gz").write_bytes(gzip.compress(payload.encode(), mtime=0))
+    print(protocol, "item runtime IDs", len(items))
+
+
+releases = set(json.loads(urllib.request.urlopen(VERSIONS_URL).read())["release"]["builds"])
+missing = set(PALETTE_BUILDS.values()) - releases
+if missing:
+    raise RuntimeError(f"BDS palette builds missing from source: {sorted(missing)}")
+
+for protocol, build in PALETTE_BUILDS.items():
+    items = fetch_json(build, "items")["items"]
+    entities = fetch_json(build, "entities")["entities"]
+    save_names("items", protocol, (item["name"] for item in items))
+    save_names("entities", protocol, (entity["name"] for entity in entities))
+    save_item_ids(protocol, items)
