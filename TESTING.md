@@ -22,5 +22,9 @@ Tracing logs packet names only. Enable it only in the test environment because t
 - [ ] Switch to a second server (`lobby-1` ↔ `survival-1`) and back.
 - [ ] With a server that does not use hashed IDs, the player sees the reason for the rejection.
 
+## Automated inventory harness
+
+Run `./build.sh`. It runs the existing protocol checks and a byte-level harness for protocol `527` (Minecraft Bedrock `1.19.0`) against protocol `2259` (`1.26.70`). The harness checks inventory content and slot packets from server to client, plus inventory transactions and item stack requests from client to server. A passing result verifies packet encoding, bridge translation, and decoding with the other protocol codec; it does not simulate a real WaterdogPE connection or prove that the game client stays stable during live play.
+
 ## What to save when something fails
 Record the client version, the action immediately before the failure, the proxy log (the last 200 tracing lines), and the server log.

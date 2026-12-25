@@ -44,7 +44,8 @@ public final class VersionBridgePlugin extends Plugin {
             getLogger().warn("Немає перекладу для {} ({})", client.getMinecraftVersion(), player.getName());
             return;
         }
-        var session = new TranslationSession(client.getCodec(), server.getCodec(), path.get(),
+        // WaterdogPE may expose a runtime codec with no packet definitions; translate with the built-in codec table.
+        var session = new TranslationSession(client.getDefaultCodec(), server.getDefaultCodec(), path.get(),
                 message -> getLogger().warn("[{}] {}", player.getName(), message),
                 reason -> {
                     getLogger().warn("[{}] відключено: {}", player.getName(), reason);

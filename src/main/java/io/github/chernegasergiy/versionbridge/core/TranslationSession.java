@@ -70,12 +70,14 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private List<BedrockPacketWrapper> translate(BedrockPacketWrapper wrapper, ByteBufAllocator alloc, boolean toClient) {
         BedrockCodec from = toClient ? serverCodec : clientCodec;
         BedrockCodecHelper fromHelper = toClient ? serverHelper : clientHelper;
+        BedrockCodec fallback = toClient ? clientCodec : serverCodec;
+        BedrockCodecHelper fallbackHelper = toClient ? clientHelper : serverHelper;
         PacketRecipient recipient = toClient ? PacketRecipient.CLIENT : PacketRecipient.SERVER;
         int sender = wrapper.getSenderSubClientId();
         int target = wrapper.getTargetSubClientId();
         List<BedrockPacketWrapper> result = new ArrayList<>(1);
         try {
-            BedrockPacket packet = read(wrapper, from, fromHelper, recipient, alloc);
+            BedrockPacket packet = read(wrapper, from, fromHelper, fallback, fallbackHelper, recipient, alloc);
             observe(packet);
             List<BedrockPacket> packets = List.of(packet);
             // Toward the client, start with the newest step; toward the server, start with the oldest.
@@ -109,8 +111,9 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         return result;
     }
 
-    private static BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper helper,
-                                      PacketRecipient recipient, ByteBufAllocator alloc) {
+    private BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper helper,
+                               BedrockCodec fallback, BedrockCodecHelper fallbackHelper,
+                               PacketRecipient recipient, ByteBufAllocator alloc) {
         ByteBuf buf;
         int id = wrapper.getPacketId();
         if (wrapper.getPacketBuffer() != null) {
@@ -119,15 +122,60 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         } else {
             // The proxy created an object without a buffer: serialize it to get an independent copy.
             BedrockPacket source = wrapper.getPacket();
+            if (source instanceof UnknownPacket unknown) {
+                id = unknown.getPacketId();
+                buf = unknown.getPayload().retainedDuplicate();
+                try {
+                    return decodeWithFallback(id, buf, codec, helper, fallback, fallbackHelper, recipient);
+                } finally {
+                    buf.release();
+                }
+            }
             id = codec.getPacketDefinition(source.getClass()).getId();
             buf = alloc.buffer();
             codec.tryEncode(helper, buf, source);
         }
         try {
-            return codec.tryDecode(helper, buf, id, recipient);
+            return decodeWithFallback(id, buf, codec, helper, fallback, fallbackHelper, recipient);
         } finally {
             buf.release();
         }
+    }
+
+    private BedrockPacket decodeWithFallback(int id, ByteBuf buf, BedrockCodec codec, BedrockCodecHelper helper,
+                                             BedrockCodec fallback, BedrockCodecHelper fallbackHelper,
+                                             PacketRecipient recipient) {
+        BedrockPacket packet = codec.tryDecode(helper, buf, id, recipient);
+        if (!(packet instanceof UnknownPacket unknown)) {
+            return packet;
+        }
+        if (fallback.getPacketDefinition(id) == null) {
+            warnOnce("Cannot recover unknown packet id=0x" + Integer.toHexString(id)
+                    + " sourceProtocol=" + codec.getProtocolVersion()
+                    + " sourceDefinition=" + packetDefinition(codec, id)
+                    + " fallbackProtocol=" + fallback.getProtocolVersion()
+                    + " fallbackDefinition=" + packetDefinition(fallback, id)
+                    + " recipient=" + recipient);
+            return packet;
+        }
+
+        ByteBuf fallbackBuffer = unknown.getPayload().retainedDuplicate();
+        unknown.release();
+        try {
+            BedrockPacket recovered = fallback.tryDecode(fallbackHelper, fallbackBuffer, id, recipient);
+            warnOnce("Packet 0x" + Integer.toHexString(id) + " decoded with fallback codec "
+                    + fallback.getProtocolVersion() + " after protocol " + codec.getProtocolVersion()
+                    + " returned UnknownPacket");
+            return recovered;
+        } finally {
+            fallbackBuffer.release();
+        }
+    }
+
+    private static String packetDefinition(BedrockCodec codec, int id) {
+        var definition = codec.getPacketDefinition(id);
+        return definition == null ? "missing" : definition.getFactory().get().getClass().getSimpleName()
+                + "/" + definition.getRecipient();
     }
 
     private BedrockPacketWrapper write(BedrockPacket packet, boolean toClient, int sender, int target,
@@ -135,7 +183,17 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         BedrockCodec codec = toClient ? clientCodec : serverCodec;
         ByteBuf buf = null;
         try {
-            if (packet instanceof UnknownPacket || codec.getPacketDefinition(packet.getClass()) == null) {
+            if (packet instanceof UnknownPacket unknown) {
+                String direction = toClient ? "server -> client" : "client -> server";
+                BedrockCodec source = toClient ? serverCodec : clientCodec;
+                warnOnce("Dropped unknown packet " + direction + " id=0x"
+                        + Integer.toHexString(unknown.getPacketId()) + " targetProtocol=" + codec.getProtocolVersion()
+                        + " sourceDefinition=" + packetDefinition(source, unknown.getPacketId())
+                        + " targetDefinition=" + packetDefinition(codec, unknown.getPacketId())
+                        + " payloadBytes=" + unknown.getPayload().readableBytes());
+                return null;
+            }
+            if (codec.getPacketDefinition(packet.getClass()) == null) {
                 warnOnce(packet.getClass().getSimpleName() + " не існує у версії " + codec.getProtocolVersion());
                 return null;
             }
