@@ -1,0 +1,36 @@
+package io.github.chernegasergiy.versionbridge.content;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.zip.GZIPInputStream;
+
+/** Назви предметів або сутностей, які знає клієнт певної версії. */
+public final class KnownContent {
+    private static final int[] TABLES = {527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671};
+    private final Set<String> names;
+
+    private KnownContent(Set<String> names) {
+        this.names = names;
+    }
+
+    public boolean contains(String name) {
+        return names.contains(name);
+    }
+
+    /** @return null, якщо таблицю ще не згенеровано */
+    public static KnownContent load(String kind, int protocol) {
+        int best = TABLES[0];
+        for (int table : TABLES) {
+            if (table <= protocol) best = table;
+        }
+        InputStream resource = KnownContent.class.getResourceAsStream("/content/" + kind + "/" + best + ".txt.gz");
+        if (resource == null) return null;
+        try (var reader = new BufferedReader(new InputStreamReader(new GZIPInputStream(resource), StandardCharsets.UTF_8))) {
+            return new KnownContent(reader.lines().collect(Collectors.toSet()));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

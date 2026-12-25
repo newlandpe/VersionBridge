@@ -1,0 +1,4 @@
+name: VersionBridge
+version: 0.2.0
+author: ChernegaSergiy
+main: io.github.chernegasergiy.versionbridge.waterdog.VersionBridgePlugin

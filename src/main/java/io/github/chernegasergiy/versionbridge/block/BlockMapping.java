@@ -1,0 +1,60 @@
+package io.github.chernegasergiy.versionbridge.block;
+
+import java.io.*;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.GZIPInputStream;
+
+/** Таблиця "хеш блока сервера -> ID клієнта" і зворотна. */
+public final class BlockMapping {
+    private static final int[] TABLES = {527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671};
+    private static final Map<Integer, BlockMapping> CACHE = new ConcurrentHashMap<>();
+
+    private final Map<Integer, Integer> toClient = new HashMap<>();
+    private final Map<Integer, Integer> toServer = new HashMap<>();
+    private final int fallback;
+
+    /** Найближча таблиця, не новіша за клієнта (хотфікси не мають власних палітр). */
+    public static BlockMapping forProtocol(int protocol) {
+        int best = TABLES[0];
+        for (int table : TABLES) {
+            if (table <= protocol) best = table;
+        }
+        return CACHE.computeIfAbsent(best, BlockMapping::new);
+    }
+
+    private BlockMapping(int protocol) {
+        String path = "/blocks/" + protocol + ".bin.gz";
+        InputStream resource = BlockMapping.class.getResourceAsStream(path);
+        if (resource == null) {
+            throw new IllegalStateException("Немає таблиці блоків " + path);
+        }
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(resource)))) {
+            fallback = in.readInt();
+            Map<Integer, Integer> pairs = new TreeMap<>();
+            for (int i = in.readInt(); i > 0; i--) {
+                pairs.put(in.readInt(), in.readInt());
+            }
+            pairs.forEach((server, client) -> {
+                toClient.put(server, client);
+                toServer.putIfAbsent(client, server);
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public boolean knows(int serverHash) {
+        return toClient.containsKey(serverHash);
+    }
+
+    public int toClient(int serverHash) {
+        return toClient.getOrDefault(serverHash, fallback);
+    }
+
+    public int toServer(int clientId) {
+        return toServer.getOrDefault(clientId, clientId);
+    }
+}

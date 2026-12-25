@@ -1,0 +1,245 @@
+package io.github.chernegasergiy.versionbridge.core;
+
+import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
+import io.github.chernegasergiy.versionbridge.api.TranslationContext;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufAllocator;
+import io.netty.util.ReferenceCountUtil;
+import java.util.*;
+import java.util.function.Consumer;
+import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.protocol.bedrock.PacketDirection;
+import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
+import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
+import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
+import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
+import org.cloudburstmc.protocol.bedrock.data.definitions.*;
+import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
+import org.cloudburstmc.protocol.bedrock.packet.*;
+import org.cloudburstmc.protocol.common.DefinitionRegistry;
+import org.cloudburstmc.protocol.common.NamedDefinition;
+import org.cloudburstmc.protocol.common.SimpleDefinitionRegistry;
+import org.cloudburstmc.protocol.common.util.VarInts;
+
+/** Стан перекладу одного з'єднання проксі → сервер. Не залежить від WaterdogPE. */
+public final class TranslationSession implements TranslationContext, AutoCloseable {
+    private final BedrockCodec clientCodec;
+    private final BedrockCodec serverCodec;
+    private final BedrockCodecHelper clientHelper;
+    private final BedrockCodecHelper serverHelper;
+    private final List<ProtocolStep> steps;
+    private final Consumer<String> logger;
+    private final Consumer<String> rejecter;
+    private Consumer<LoginPacket> loginUpgrader = login -> {};
+    /** -Dversionbridge.trace=true: писати в лог кожен пакет (для тестового стенда). */
+    private final boolean trace = Boolean.getBoolean("versionbridge.trace");
+    private final Set<String> warnings = new HashSet<>();
+
+    public TranslationSession(BedrockCodec clientCodec, BedrockCodec serverCodec,
+                              List<ProtocolStep> steps, Consumer<String> logger) {
+        this(clientCodec, serverCodec, steps, logger, logger);
+    }
+
+    public TranslationSession(BedrockCodec clientCodec, BedrockCodec serverCodec, List<ProtocolStep> steps,
+                              Consumer<String> logger, Consumer<String> rejecter) {
+        this.rejecter = rejecter;
+        this.clientCodec = clientCodec;
+        this.serverCodec = serverCodec;
+        this.clientHelper = newHelper(clientCodec);
+        this.serverHelper = newHelper(serverCodec);
+        this.steps = steps;
+        this.logger = logger;
+    }
+
+    /** Замінює пакет сервера на нуль, один або кілька пакетів для клієнта. */
+    public List<BedrockPacketWrapper> clientbound(BedrockPacketWrapper wrapper, ByteBufAllocator alloc) {
+        return translate(wrapper, alloc, true);
+    }
+
+    public List<BedrockPacketWrapper> serverbound(BedrockPacketWrapper wrapper, ByteBufAllocator alloc) {
+        return translate(wrapper, alloc, false);
+    }
+
+    /** Для клієнтів до 1.19.30: у їхньому кодеку цього пакета немає, тому пишемо одразу для сервера. */
+    public BedrockPacketWrapper requestNetworkSettings(ByteBufAllocator alloc) {
+        RequestNetworkSettingsPacket request = new RequestNetworkSettingsPacket();
+        request.setProtocolVersion(serverProtocol());
+        return write(request, false, 0, 0, alloc);
+    }
+
+    private List<BedrockPacketWrapper> translate(BedrockPacketWrapper wrapper, ByteBufAllocator alloc, boolean toClient) {
+        BedrockCodec from = toClient ? serverCodec : clientCodec;
+        BedrockCodecHelper fromHelper = toClient ? serverHelper : clientHelper;
+        PacketRecipient recipient = toClient ? PacketRecipient.CLIENT : PacketRecipient.SERVER;
+        int sender = wrapper.getSenderSubClientId();
+        int target = wrapper.getTargetSubClientId();
+        List<BedrockPacketWrapper> result = new ArrayList<>(1);
+        try {
+            BedrockPacket packet = read(wrapper, from, fromHelper, recipient, alloc);
+            observe(packet);
+            List<BedrockPacket> packets = List.of(packet);
+            // До клієнта йдемо від найновішого кроку, до сервера — від найстарішого.
+            for (int i = 0; i < steps.size(); i++) {
+                ProtocolStep step = steps.get(toClient ? steps.size() - 1 - i : i);
+                List<BedrockPacket> next = new ArrayList<>(1);
+                for (BedrockPacket p : packets) {
+                    if (toClient) {
+                        step.clientbound(p, this, next::add);
+                    } else {
+                        step.serverbound(p, this, next::add);
+                    }
+                }
+                packets = next;
+            }
+            if (trace) {
+                // Лише назви: вміст Login містить токени гравця.
+                logger.accept((toClient ? "S->C " : "C->S ") + packet.getClass().getSimpleName()
+                        + " => " + packets.stream().map(p -> p.getClass().getSimpleName()).toList());
+            }
+            for (BedrockPacket p : packets) {
+                BedrockPacketWrapper written = write(p, toClient, sender, target, alloc);
+                if (written != null) {
+                    result.add(written);
+                }
+            }
+        } catch (Exception e) {
+            warnOnce("Пакет " + wrapper.getPacketId() + (toClient ? " від сервера" : " від клієнта")
+                    + " не перекладено і відкинуто: " + e);
+        }
+        return result;
+    }
+
+    private static BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper helper,
+                                      PacketRecipient recipient, ByteBufAllocator alloc) {
+        ByteBuf buf;
+        int id = wrapper.getPacketId();
+        if (wrapper.getPacketBuffer() != null) {
+            buf = wrapper.getPacketBuffer().retainedSlice();
+            VarInts.readUnsignedInt(buf); // заголовок
+        } else {
+            // Проксі створив об'єкт без буфера: серіалізуємо, щоб отримати незалежну копію.
+            BedrockPacket source = wrapper.getPacket();
+            id = codec.getPacketDefinition(source.getClass()).getId();
+            buf = alloc.buffer();
+            codec.tryEncode(helper, buf, source);
+        }
+        try {
+            return codec.tryDecode(helper, buf, id, recipient);
+        } finally {
+            buf.release();
+        }
+    }
+
+    private BedrockPacketWrapper write(BedrockPacket packet, boolean toClient, int sender, int target,
+                                       ByteBufAllocator alloc) {
+        BedrockCodec codec = toClient ? clientCodec : serverCodec;
+        ByteBuf buf = null;
+        try {
+            if (packet instanceof UnknownPacket || codec.getPacketDefinition(packet.getClass()) == null) {
+                warnOnce(packet.getClass().getSimpleName() + " не існує у версії " + codec.getProtocolVersion());
+                return null;
+            }
+            int id = codec.getPacketDefinition(packet.getClass()).getId();
+            buf = alloc.buffer();
+            VarInts.writeUnsignedInt(buf, id & 0x3ff | (sender & 3) << 10 | (target & 3) << 12);
+            int headerLength = buf.readableBytes();
+            codec.tryEncode(toClient ? clientHelper : serverHelper, buf, packet);
+            BedrockPacketWrapper wrapper = BedrockPacketWrapper.create(id, sender, target, null, buf);
+            wrapper.setHeaderLength((byte) headerLength);
+            buf = null;
+            return wrapper;
+        } catch (Exception e) {
+            warnOnce(packet.getClass().getSimpleName() + " не вдалося записати для версії "
+                    + codec.getProtocolVersion() + ": " + e);
+            return null;
+        } finally {
+            if (buf != null) {
+                buf.release();
+            }
+            ReferenceCountUtil.release(packet);
+        }
+    }
+
+    private void observe(BedrockPacket packet) {
+        if (packet instanceof CameraPresetsPacket presets) {
+            SimpleDefinitionRegistry.Builder<NamedDefinition> builder = SimpleDefinitionRegistry.builder();
+            int id = 0;
+            for (var preset : presets.getPresets()) {
+                builder.add(new SimpleNamedDefinition(preset.getIdentifier(), id++));
+            }
+            var registry = builder.build();
+            clientHelper.setCameraPresetDefinitions(registry);
+            serverHelper.setCameraPresetDefinitions(registry);
+        }
+    }
+
+    @Override
+    public void itemDefinitions(Collection<ItemDefinition> definitions) {
+        Map<Integer, ItemDefinition> byId = new HashMap<>();
+        definitions.forEach(d -> byId.put(d.getRuntimeId(), d));
+        DefinitionRegistry<ItemDefinition> registry = registry(byId,
+                id -> new SimpleItemDefinition("unknown", id, false));
+        clientHelper.setItemDefinitions(registry);
+        serverHelper.setItemDefinitions(registry);
+    }
+
+    private static BedrockCodecHelper newHelper(BedrockCodec codec) {
+        BedrockCodecHelper helper = codec.createHelper();
+        helper.setEncodingSettings(EncodingSettings.UNLIMITED);
+        helper.setItemDefinitions(registry(new HashMap<>(), id -> new SimpleItemDefinition("unknown", id, false)));
+        helper.setBlockDefinitions(TranslationSession.<BlockDefinition>registry(new HashMap<>(),
+                id -> new SimpleBlockDefinition("unknown", id, NbtMap.EMPTY)));
+        return helper;
+    }
+
+    private static <D extends org.cloudburstmc.protocol.common.Definition> DefinitionRegistry<D> registry(
+            Map<Integer, D> known, java.util.function.IntFunction<D> fallback) {
+        return new DefinitionRegistry<D>() {
+            @Override
+            public D getDefinition(int runtimeId) {
+                return known.computeIfAbsent(runtimeId, fallback::apply);
+            }
+
+            @Override
+            public boolean isRegistered(D definition) {
+                return true;
+            }
+        };
+    }
+
+    @Override
+    public int clientProtocol() {
+        return clientCodec.getProtocolVersion();
+    }
+
+    @Override
+    public int serverProtocol() {
+        return serverCodec.getProtocolVersion();
+    }
+
+    @Override
+    public void warnOnce(String message) {
+        if (warnings.add(message)) {
+            logger.accept(message);
+        }
+    }
+
+    public void loginUpgrader(Consumer<LoginPacket> upgrader) {
+        this.loginUpgrader = upgrader;
+    }
+
+    @Override
+    public void upgradeLogin(LoginPacket login) {
+        loginUpgrader.accept(login);
+    }
+
+    @Override
+    public void reject(String reason) {
+        rejecter.accept(reason);
+    }
+
+    @Override
+    public void close() {
+        steps.forEach(ProtocolStep::close);
+    }
+}

@@ -1,0 +1,58 @@
+package io.github.chernegasergiy.versionbridge.waterdog;
+
+import dev.waterdog.waterdogpe.event.defaults.ServerConnectedEvent;
+import dev.waterdog.waterdogpe.network.connection.client.BedrockClientConnection;
+import dev.waterdog.waterdogpe.network.connection.codec.packet.BedrockPacketCodec;
+import dev.waterdog.waterdogpe.network.protocol.ProtocolVersion;
+import dev.waterdog.waterdogpe.network.serverinfo.BedrockServerInfo;
+import dev.waterdog.waterdogpe.network.serverinfo.ServerInfo;
+import java.util.ArrayList;
+import dev.waterdog.waterdogpe.player.ProxiedPlayer;
+import dev.waterdog.waterdogpe.plugin.Plugin;
+import io.github.chernegasergiy.versionbridge.core.TranslationSession;
+import io.github.chernegasergiy.versionbridge.core.Versions;
+
+public final class VersionBridgePlugin extends Plugin {
+    @Override
+    public void onEnable() {
+        wrapServers();
+        getProxy().getEventManager().subscribe(ServerConnectedEvent.class, this::onConnected);
+        getLogger().info("VersionBridge: клієнти 1.19.x і 1.20.x -> сервери 1.26.60");
+    }
+
+    /** Сервери з config.yml замінюються на такі, що вміють RakNet 11 для старих клієнтів. */
+    private void wrapServers() {
+        for (ServerInfo server : new ArrayList<>(getProxy().getServers())) {
+            if (server.getClass() == BedrockServerInfo.class) {
+                getProxy().removeServerInfo(server.getServerName());
+                getProxy().registerServerInfo(new BridgedServerInfo(
+                        server.getServerName(), server.getAddress(), server.getPublicAddress()));
+            }
+        }
+    }
+
+    private void onConnected(ServerConnectedEvent event) {
+        ProxiedPlayer player = event.getPlayer();
+        ProtocolVersion client = player.getProtocol();
+        ProtocolVersion server = ProtocolVersion.MINECRAFT_PE_1_26_60;
+        if (client.getProtocol() >= server.getProtocol()
+                || !(event.getConnection() instanceof BedrockClientConnection connection)) {
+            return;
+        }
+        var path = Versions.steps(client.getProtocol(), server.getProtocol());
+        if (path.isEmpty()) {
+            getLogger().warn("Немає перекладу для {} ({})", client.getMinecraftVersion(), player.getName());
+            return;
+        }
+        var session = new TranslationSession(client.getCodec(), server.getCodec(), path.get(),
+                message -> getLogger().warn("[{}] {}", player.getName(), message),
+                reason -> {
+                    getLogger().warn("[{}] відключено: {}", player.getName(), reason);
+                    // Не відключаємо посеред обробки батчу.
+                    connection.getChannel().eventLoop().execute(() -> player.disconnect(reason));
+                });
+        session.loginUpgrader(new LoginUpgrade(player.getLoginData()));
+        connection.getChannel().pipeline().addAfter(BedrockPacketCodec.NAME, "version-bridge",
+                new BridgeHandler(session));
+    }
+}
