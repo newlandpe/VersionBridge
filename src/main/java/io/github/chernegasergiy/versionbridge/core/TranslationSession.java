@@ -176,9 +176,14 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     @Override
     public void itemDefinitions(Collection<ItemDefinition> definitions) {
         Map<Integer, ItemDefinition> byId = new HashMap<>();
-        definitions.forEach(d -> byId.put(d.getRuntimeId(), d));
-        DefinitionRegistry<ItemDefinition> registry = registry(byId,
-                id -> new SimpleItemDefinition("unknown", id, false));
+        Map<String, ItemDefinition> byName = new HashMap<>();
+        definitions.forEach(d -> {
+            byId.put(d.getRuntimeId(), d);
+            if (d.getIdentifier() != null) {
+                byName.put(d.getIdentifier(), d);
+            }
+        });
+        DefinitionRegistry<ItemDefinition> registry = itemRegistry(byId, byName);
         clientHelper.setItemDefinitions(registry);
         serverHelper.setItemDefinitions(registry);
     }
@@ -186,10 +191,30 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private static BedrockCodecHelper newHelper(BedrockCodec codec) {
         BedrockCodecHelper helper = codec.createHelper();
         helper.setEncodingSettings(EncodingSettings.UNLIMITED);
-        helper.setItemDefinitions(registry(new HashMap<>(), id -> new SimpleItemDefinition("unknown", id, false)));
+        helper.setItemDefinitions(itemRegistry(new HashMap<>(), new HashMap<>()));
         helper.setBlockDefinitions(TranslationSession.<BlockDefinition>registry(new HashMap<>(),
                 id -> new SimpleBlockDefinition("unknown", id, NbtMap.EMPTY)));
         return helper;
+    }
+
+    private static DefinitionRegistry<ItemDefinition> itemRegistry(
+            Map<Integer, ItemDefinition> byId, Map<String, ItemDefinition> byName) {
+        return new DefinitionRegistry<ItemDefinition>() {
+            @Override
+            public ItemDefinition getDefinition(int runtimeId) {
+                return byId.computeIfAbsent(runtimeId, id -> new SimpleItemDefinition("unknown", id, false));
+            }
+
+            @Override
+            public ItemDefinition getDefinition(String identifier) {
+                return byName.get(identifier);
+            }
+
+            @Override
+            public boolean isRegistered(ItemDefinition definition) {
+                return true;
+            }
+        };
     }
 
     private static <D extends org.cloudburstmc.protocol.common.Definition> DefinitionRegistry<D> registry(

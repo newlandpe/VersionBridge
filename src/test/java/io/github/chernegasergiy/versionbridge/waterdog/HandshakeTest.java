@@ -4,7 +4,7 @@ import io.github.chernegasergiy.versionbridge.core.*;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
-import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225;
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockBatchWrapper;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
@@ -25,8 +25,8 @@ public class HandshakeTest {
 
     static void handshake(org.cloudburstmc.protocol.bedrock.codec.BedrockCodec codec) {
         System.out.println("-- " + codec.getProtocolVersion());
-        var session = new TranslationSession(codec, Bedrock_v2225.CODEC,
-                Versions.steps(codec.getProtocolVersion(), 2225).orElseThrow(), System.out::println);
+        var session = new TranslationSession(codec, Bedrock_v2259.CODEC,
+                Versions.steps(codec.getProtocolVersion(), 2259).orElseThrow(), System.out::println);
         session.loginUpgrader(p -> p.setAuthPayload(new org.cloudburstmc.protocol.bedrock.data.auth.TokenPayload("a.b.c", AuthType.SELF_SIGNED)));
         var channel = new EmbeddedChannel();
         channel.pipeline().addLast(CompressionCodec.NAME, new ChannelInboundHandlerAdapter());

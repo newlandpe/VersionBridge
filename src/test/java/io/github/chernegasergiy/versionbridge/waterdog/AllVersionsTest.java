@@ -12,58 +12,83 @@ import io.netty.buffer.ByteBufAllocator;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.*;
+import org.cloudburstmc.math.vector.Vector2f;
+import org.cloudburstmc.math.vector.Vector3f;
+import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
-import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
+import org.cloudburstmc.protocol.bedrock.data.*;
 import org.cloudburstmc.protocol.bedrock.data.auth.TokenPayload;
+import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
+import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
+import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemCategory;
+import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemGroup;
+import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.ItemVersion;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.CraftingDataType;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.RecipeUnlockingRequirement;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.ShapedRecipeData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.ShapelessRecipeData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.DefaultDescriptor;
+import org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.ItemDescriptorWithCount;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.common.util.VarInts;
 
-/** Логін і таблиці блоків для кожного протоколу клієнта, який знає проксі. */
+/** Логін, блоки, старт, рецепти та основні пакети для кожного протоколу 527–2225. */
 public class AllVersionsTest {
+    private static final int AIR_HASH = (int) 3690217760L;
+    private static final int INFO_UPDATE_HASH = (int) 2407365888L;
+    private static final int OAK_STAIRS_NONE = (int) 4172483059L;
+    private static final int OAK_STAIRS_OUTER_LEFT = 1289467210;
+
     public static void main(String[] args) throws Exception {
         var generator = java.security.KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp384r1"));
         var keys = generator.generateKeyPair();
         int failures = 0;
+        int checked = 0;
         for (ProtocolVersion version : ProtocolVersion.values()) {
             int protocol = version.getProtocol();
-            if (protocol < 527 || protocol > 671) continue;
+            if (protocol < 527 || protocol > 2225) continue;
+            checked++;
             try {
                 login(version, keys);
                 blocks(protocol);
-                changedFormats(version);
-                System.out.println("OK   " + protocol + " login, blocks, player list, scoreboard, biomes");
+                packets(version);
+                System.out.println("OK   " + version.name() + " (" + protocol + ")");
             } catch (Throwable e) {
                 failures++;
-                System.out.println("FAIL " + protocol + " " + e);
+                System.out.println("FAIL " + version.name() + " (" + protocol + ") " + e);
+                e.printStackTrace(System.out);
             }
         }
+        System.out.println("Checked " + checked + " protocol entries, failures=" + failures);
         System.exit(failures == 0 ? 0 : 1);
     }
 
     static void login(ProtocolVersion version, java.security.KeyPair keys) throws Exception {
         var clientData = new JsonObject();
         clientData.addProperty("GameVersion", version.getMinecraftVersion());
-        // Як у проксі для старого клієнта: лише ланцюжок сертифікатів і без xuid.
         var data = LoginData.builder().displayName("Player").uuid(UUID.randomUUID()).xuid("")
                 .protocol(version).keyPair(keys).clientData(clientData).shouldSendCertificateChain(true).build();
-        var session = new TranslationSession(version.getCodec(), ProtocolVersion.MINECRAFT_PE_1_26_60.getCodec(),
-                Versions.steps(version.getProtocol(), 2225).orElseThrow(), System.out::println);
+        var serverVersion = ProtocolVersion.MINECRAFT_PE_1_26_70;
+        var session = new TranslationSession(version.getCodec(), serverVersion.getCodec(),
+                Versions.steps(version.getProtocol(), 2259).orElseThrow(), System.out::println);
         session.loginUpgrader(new LoginUpgrade(data));
         var out = session.serverbound(BedrockPacketWrapper.create(1, 0, 0, data.rebuildLoginPacket(), null),
                 ByteBufAllocator.DEFAULT);
         require(out.size() == 1, "Login відкинуто");
 
-        BedrockCodec server = ProtocolVersion.MINECRAFT_PE_1_26_60.getCodec();
+        BedrockCodec server = serverVersion.getCodec();
         var helper = server.createHelper();
         helper.setEncodingSettings(EncodingSettings.UNLIMITED);
         var buf = out.get(0).getPacketBuffer().retainedSlice();
         VarInts.readUnsignedInt(buf);
-        var login = (LoginPacket) server.tryDecode(helper, buf, out.get(0).getPacketId(),
-                org.cloudburstmc.protocol.bedrock.data.PacketRecipient.SERVER);
+        var login = (LoginPacket) server.tryDecode(helper, buf, out.get(0).getPacketId(), PacketRecipient.SERVER);
         buf.release();
-        require(login.getProtocolVersion() == 2225, "протокол " + login.getProtocolVersion());
+        out.forEach(BedrockPacketWrapper::release);
+        require(login.getProtocolVersion() == 2259, "протокол " + login.getProtocolVersion());
         var publicKey = (ECPublicKey) keys.getPublic();
         var token = SignedJWT.parse(((TokenPayload) login.getAuthPayload()).getToken());
         require(HandshakeUtils.verifyJwt(token, publicKey), "підпис токена");
@@ -73,41 +98,251 @@ public class AllVersionsTest {
         var client = SignedJWT.parse(login.getClientJwt());
         require(HandshakeUtils.verifyJwt(client, publicKey), "підпис даних клієнта");
         require(client.getJWTClaimsSet().getClaim("MemoryTier") != null, "немає MemoryTier");
+        require(client.getJWTClaimsSet().getClaim("ProfileHash") != null, "немає ProfileHash");
         require(version.getMinecraftVersion().equals(client.getJWTClaimsSet().getClaim("GameVersion")),
                 "наявне поле перезаписано");
     }
 
     static void blocks(int protocol) {
         var mapping = BlockMapping.forProtocol(protocol);
-        int air = (int) 3690217760L;
-        require(mapping.toClient(air) != mapping.toClient(12345), "повітря без відповідника");
-        require(mapping.toServer(mapping.toClient(air)) == air, "повітря не повертається назад");
+        require(mapping.toClient(AIR_HASH) != mapping.toClient(12345), "повітря без відповідника");
+        require(mapping.toServer(mapping.toClient(AIR_HASH)) == AIR_HASH, "повітря не повертається назад");
+        require(mapping.knows(OAK_STAIRS_OUTER_LEFT), "oak_stairs outer_left не знайдено у таблиці");
+        int stairsClient = mapping.toClient(OAK_STAIRS_OUTER_LEFT);
+        int infoUpdateClient = mapping.toClient(INFO_UPDATE_HASH);
+        require(stairsClient != infoUpdateClient, "oak_stairs outer_left впав у info_update");
+        if (protocol < 2193) {
+            require(stairsClient == mapping.toClient(OAK_STAIRS_NONE), "oak_stairs outer_left != none");
+        }
+        require(mapping.toServer(mapping.toClient(OAK_STAIRS_NONE)) == OAK_STAIRS_NONE,
+                "oak_stairs none не повертається у канонічний стан сервера");
     }
 
-    /** Формати, які сервер 1.26 кодує інакше: пакет має дійти до старого клієнта. */
-    static void changedFormats(ProtocolVersion version) {
-        var session = new TranslationSession(version.getCodec(), ProtocolVersion.MINECRAFT_PE_1_26_60.getCodec(),
-                Versions.steps(version.getProtocol(), 2225).orElseThrow(), System.out::println);
+    static void packets(ProtocolVersion version) {
+        int protocol = version.getProtocol();
+        BedrockCodec clientCodec = version.getCodec();
+        BedrockCodec serverCodec = ProtocolVersion.MINECRAFT_PE_1_26_70.getCodec();
+        var warnings = new ArrayList<String>();
+        var session = new TranslationSession(clientCodec, serverCodec,
+                Versions.steps(protocol, 2259).orElseThrow(), warnings::add);
 
+        // StartGame + ItemComponent
+        var start = fill(new StartGamePacket());
+        start.setBlockNetworkIdsHashed(true);
+        var stoneDef = new SimpleItemDefinition("minecraft:stone", 1, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var items = new ItemComponentPacket();
+        items.getItems().add(stoneDef);
+        if (protocol <= 766) {
+            require(sendClient(session, start).isEmpty(), "StartGame має чекати ItemComponent");
+            var released = sendClient(session, items);
+            require(released.size() == 2, "StartGame + ItemComponent мають вийти разом");
+            released.forEach(p -> decodeClient(clientCodec, p));
+            released.forEach(BedrockPacketWrapper::release);
+        } else {
+            var sOut = sendClient(session, start);
+            require(sOut.size() == 1, "StartGame має виходити одразу");
+            sOut.forEach(p -> decodeClient(clientCodec, p));
+            sOut.forEach(BedrockPacketWrapper::release);
+            var iOut = sendClient(session, items);
+            require(iOut.size() == 1, "ItemComponent має виходити одразу");
+            iOut.forEach(p -> decodeClient(clientCodec, p));
+            iOut.forEach(BedrockPacketWrapper::release);
+        }
+
+        // PlayerList
         var list = new PlayerListPacket();
         var entry = new PlayerListPacket.Entry(UUID.randomUUID());
         entry.setAction(PlayerListPacket.Action.REMOVE);
         list.getEntries().add(entry);
-        require(send(session, list) == 1, "список гравців");
+        checkClientRoundTrip(session, clientCodec, list, "PlayerList");
 
+        // SetScore
         var score = new SetScorePacket();
-        score.getInfos().add(new org.cloudburstmc.protocol.bedrock.data.ScoreInfo(1, "kills", 5, "Player"));
-        require(send(session, score) == 1, "скорборд");
+        score.getInfos().add(new ScoreInfo(1, "kills", 5, "Player"));
+        checkClientRoundTrip(session, clientCodec, score, "SetScore");
 
+        // BiomeDefinitionList
         var biomes = new BiomeDefinitionListPacket();
         biomes.setBiomes(new org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions(new HashMap<>()));
-        require(send(session, biomes) == 1, "біоми");
+        checkClientRoundTrip(session, clientCodec, biomes, "BiomeDefinitionList");
+
+        // TextPacket
+        var text = new TextPacket();
+        text.setType(TextPacket.Type.RAW);
+        text.setSourceName("");
+        text.setMessage("hello");
+        text.setXuid("");
+        text.setPlatformChatId("");
+        checkClientRoundTrip(session, clientCodec, text, "TextPacket");
+
+        // CraftingDataPacket (v2259 split lists -> decoded cleanly on client with recipes intact)
+        var stoneItem = ItemData.builder().definition(stoneDef).count(1)
+                .blockDefinition(new SimpleBlockDefinition("minecraft:stone", AIR_HASH, NbtMap.EMPTY)).build();
+        var crafting = new CraftingDataPacket();
+        crafting.getShapedData().add(ShapedRecipeData.of(
+                CraftingDataType.SHAPED, "test_shaped", 1, 1,
+                List.of(new ItemDescriptorWithCount(new DefaultDescriptor(stoneDef, 0, "minecraft:stone"), 1)),
+                List.of(stoneItem), UUID.randomUUID(), "crafting_table", 1, 1, false,
+                RecipeUnlockingRequirement.INVALID));
+        crafting.getShapelessData().add(ShapelessRecipeData.of(
+                CraftingDataType.SHAPELESS, "test_shapeless",
+                List.of(new ItemDescriptorWithCount(new DefaultDescriptor(stoneDef, 0, "minecraft:stone"), 1)),
+                List.of(stoneItem), UUID.randomUUID(), "crafting_table", 1, 2,
+                RecipeUnlockingRequirement.INVALID));
+        var craftOut = sendClient(session, crafting);
+        require(craftOut.size() == 1, "CraftingData відкинуто: " + warnings);
+        var decodedCraft = (CraftingDataPacket) decodeClient(clientCodec, craftOut.get(0));
+        craftOut.forEach(BedrockPacketWrapper::release);
+        int recipeCount = protocol < 2168
+                ? decodedCraft.getCraftingData().size()
+                : decodedCraft.getShapedData().size() + decodedCraft.getShapelessData().size();
+        require(recipeCount == 2, "CraftingData рецепти втрачено: " + recipeCount);
+
+        // CreativeContentPacket (group + item)
+        var creative = new CreativeContentPacket();
+        creative.getGroups().add(new CreativeItemGroup(CreativeItemCategory.CONSTRUCTION, "blocks", stoneItem));
+        creative.getContents().add(new CreativeItemData(stoneItem, 1, 0));
+        checkClientRoundTrip(session, clientCodec, creative, "CreativeContent");
+
+        // AddPlayerPacket (особливо критично для 1001 / 1.26.31.1!)
+        var player = new AddPlayerPacket();
+        player.setUuid(UUID.randomUUID());
+        player.setUsername("VitalikBee11");
+        player.setUniqueEntityId(42);
+        player.setRuntimeEntityId(42);
+        player.setPlatformChatId("");
+        player.setPosition(Vector3f.ZERO);
+        player.setMotion(Vector3f.ZERO);
+        player.setRotation(Vector3f.ZERO);
+        player.setHand(stoneItem);
+        player.setGameType(GameType.SURVIVAL);
+        player.setDeviceId("");
+        player.setBuildPlatform(org.cloudburstmc.protocol.bedrock.data.BuildPlatform.values()[0]);
+        player.setAbilityLayers(new ArrayList<>());
+        var ability = new AbilityLayer();
+        ability.setLayerType(AbilityLayer.Type.BASE);
+        player.getAbilityLayers().add(ability);
+        checkClientRoundTrip(session, clientCodec, player, "AddPlayer");
+
+        // LevelEventPacket (PARTICLE_DESTROY_BLOCK)
+        var levelEvent = new LevelEventPacket();
+        levelEvent.setType(LevelEvent.PARTICLE_DESTROY_BLOCK);
+        levelEvent.setPosition(Vector3f.ZERO);
+        levelEvent.setData(OAK_STAIRS_OUTER_LEFT);
+        var leOut = sendClient(session, levelEvent);
+        require(leOut.size() == 1, "LevelEvent відкинуто");
+        var decodedLe = (LevelEventPacket) decodeClient(clientCodec, leOut.get(0));
+        leOut.forEach(BedrockPacketWrapper::release);
+        require(decodedLe.getData() == BlockMapping.forProtocol(protocol).toClient(OAK_STAIRS_OUTER_LEFT),
+                "LevelEvent blockId не перекладено");
+
+        // LevelSoundEventPacket (PLACE)
+        var sound = new LevelSoundEventPacket();
+        sound.setSound(SoundEvent.PLACE);
+        sound.setPosition(Vector3f.ZERO);
+        sound.setExtraData(OAK_STAIRS_OUTER_LEFT);
+        sound.setIdentifier(":");
+        var sOut = sendClient(session, sound);
+        require(sOut.size() == 1, "LevelSoundEvent відкинуто");
+        var decodedSound = (LevelSoundEventPacket) decodeClient(clientCodec, sOut.get(0));
+        sOut.forEach(BedrockPacketWrapper::release);
+        require(decodedSound.getExtraData() == BlockMapping.forProtocol(protocol).toClient(OAK_STAIRS_OUTER_LEFT),
+                "LevelSoundEvent extraData не перекладено");
+
+        // PlayerAuthInputPacket (serverbound)
+        var input = new PlayerAuthInputPacket();
+        input.setRotation(Vector3f.ZERO);
+        input.setPosition(Vector3f.ZERO);
+        input.setMotion(Vector2f.ZERO);
+        input.setDelta(Vector3f.ZERO);
+        input.setInputMode(InputMode.MOUSE);
+        input.setPlayMode(ClientPlayMode.NORMAL);
+        input.setInputInteractionModel(InputInteractionModel.CROSSHAIR);
+        input.setAnalogMoveVector(Vector2f.ZERO);
+        input.setInteractRotation(Vector2f.ZERO);
+        input.setCameraOrientation(Vector3f.ZERO);
+        input.setRawMoveVector(Vector2f.ZERO);
+        var inOut = session.serverbound(BedrockPacketWrapper.create(0, 0, 0, input, null), ByteBufAllocator.DEFAULT);
+        require(inOut.size() == 1, "PlayerAuthInput відкинуто");
+        inOut.forEach(BedrockPacketWrapper::release);
+
+        require(warnings.isEmpty(), "Неочікувані попередження: " + warnings);
     }
 
-    static int send(TranslationSession session, BedrockPacket packet) {
-        var out = session.clientbound(BedrockPacketWrapper.create(0, 0, 0, packet, null), ByteBufAllocator.DEFAULT);
+    static void checkClientRoundTrip(TranslationSession session, BedrockCodec clientCodec,
+                                     BedrockPacket packet, String name) {
+        var out = sendClient(session, packet);
+        require(out.size() == 1, name + " відкинуто");
+        decodeClient(clientCodec, out.get(0));
         out.forEach(BedrockPacketWrapper::release);
-        return out.size();
+    }
+
+    static BedrockPacket decodeClient(BedrockCodec codec, BedrockPacketWrapper wrapper) {
+        var helper = codec.createHelper();
+        helper.setEncodingSettings(EncodingSettings.UNLIMITED);
+        var stoneDef = new SimpleItemDefinition("minecraft:stone", 1, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        helper.setItemDefinitions(new org.cloudburstmc.protocol.common.DefinitionRegistry<>() {
+            @Override
+            public org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition getDefinition(int runtimeId) {
+                return runtimeId == 1 ? stoneDef : new SimpleItemDefinition("unknown", runtimeId, false);
+            }
+
+            @Override
+            public org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition getDefinition(String identifier) {
+                return "minecraft:stone".equals(identifier) ? stoneDef : null;
+            }
+
+            @Override
+            public boolean isRegistered(org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition definition) {
+                return true;
+            }
+        });
+        helper.setBlockDefinitions(new org.cloudburstmc.protocol.common.DefinitionRegistry<>() {
+            @Override
+            public org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition getDefinition(int runtimeId) {
+                return new SimpleBlockDefinition("unknown", runtimeId, NbtMap.EMPTY);
+            }
+
+            @Override
+            public boolean isRegistered(org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition definition) {
+                return true;
+            }
+        });
+        var buf = wrapper.getPacketBuffer().retainedSlice();
+        VarInts.readUnsignedInt(buf);
+        try {
+            return codec.tryDecode(helper, buf, wrapper.getPacketId(), PacketRecipient.CLIENT);
+        } finally {
+            buf.release();
+        }
+    }
+
+    static List<BedrockPacketWrapper> sendClient(TranslationSession session, BedrockPacket packet) {
+        return session.clientbound(BedrockPacketWrapper.create(0, 0, 0, packet, null), ByteBufAllocator.DEFAULT);
+    }
+
+    static <T> T fill(T object) {
+        try {
+            for (var field : object.getClass().getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                field.setAccessible(true);
+                if (field.get(object) != null) continue;
+                Class<?> type = field.getType();
+                if (type.isEnum()) field.set(object, type.getEnumConstants()[0]);
+                else if (type == String.class || type == CharSequence.class) field.set(object, "");
+                else if (type == UUID.class) field.set(object, new UUID(0, 0));
+                else if (type == Vector3f.class) field.set(object, Vector3f.ZERO);
+                else if (type == org.cloudburstmc.math.vector.Vector3i.class) field.set(object, org.cloudburstmc.math.vector.Vector3i.ZERO);
+                else if (type == Vector2f.class) field.set(object, Vector2f.ZERO);
+                else if (type == NbtMap.class) field.set(object, NbtMap.EMPTY);
+                else if (type == org.cloudburstmc.protocol.common.util.OptionalBoolean.class) field.set(object, org.cloudburstmc.protocol.common.util.OptionalBoolean.empty());
+                else if (type == OptionalInt.class) field.set(object, OptionalInt.empty());
+                else if (type == Optional.class) field.set(object, Optional.empty());
+            }
+            return object;
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     static void require(boolean ok, String what) {
