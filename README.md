@@ -1,40 +1,36 @@
 # VersionBridge
 
-Плагін WaterdogPE: клієнти 1.19.x і 1.20.x (протоколи 527–671) на сервері 1.26.60 (2225).
-Це каркас з базовим перекладом, ще не перевірений зі справжнім клієнтом і сервером.
+Плагін WaterdogPE: клієнти **1.19.0–1.26.60** (протоколи `527–2225`) на сервері **1.26.70** (`2259`).
 
 ## Збірка та встановлення
-1. Покладіть `Waterdog.jar` у `libs/` (збірка з релізу `latest`, у ній є кодек 2225).
-2. `python3 tools/gen_content.py` (списки предметів і сутностей, потрібен інтернет).
-3. `./build.sh`
-4. Скопіюйте `build/VersionBridge.jar` у `plugins/` проксі.
+1. Покладіть `Waterdog.jar` у `libs/` (збірка з підтримкою кодека `2259`).
+2. `python3 tools/gen_content.py` (списки предметів і сутностей з `axolotl-pm/BedrockData`, потрібен інтернет).
+3. `./build.sh` (компіляція під Java 17+, пакування `build/VersionBridge.jar` і запуск тестів).
+4. Скопіюйте `build/VersionBridge.jar` у `plugins/` WaterdogPE.
 
 ## Вимоги до сервера
-- версія 1.26.60;
-- хешовані ID блоків (PocketMine-MP axolotl-pm 5.52.0: `network.block-network-ids-are-hashes: true`), інакше гравець відключається з поясненням;
-- приймає логін від проксі (зазвичай offline mode за проксі).
+- версія `1.26.70` (Axolotl-PM `5.53.0`);
+- хешовані ID блоків (`network.block-network-ids-are-hashes: true` у `pocketmine.yml`), інакше гравець відключається з поясненням;
+- приймає логін від проксі (`xbox-auth=off` у `server.properties`);
+- не використовуйте паралельно з `LittleBrother` для тих самих клієнтських версій.
 
 ## Як це працює
 `BridgeHandler` стоїть на з'єднанні проксі → сервер, тому WaterdogPE бачить лише версію клієнта.
-Формат полів перекладають кодеки CloudburstMC, а зміну змісту — кроки `ProtocolStep`.
+Формат полів перекладають кодеки CloudburstMC, а зміну змісту — кроки `ProtocolStep`:
 
-    client → BlockRemapStep → [V527ToV534 → 534 … 671] → V671ToV2225 → server
+    client → BlockRemapStep → ContentRemapStep → [V527ToV534 → … → V766ToV776 → V786ToV800 → … → V1001ToV2168 → … → V2225ToV2259] → server
 
-- До 1.19.30 плагін сам проводить рукостискання `NetworkSettings` і підключається RakNet 11
-  (для цього сервери з `config.yml` замінюються на `BridgedServerInfo`; додані пізніше — ні).
-- Таблиці блоків у `resources/blocks` генерує `tools/gen_mappings.py`.
-  Джерела: pmmp/BedrockData і pmmp/BedrockBlockUpgradeSchema (CC0).
-  Вони складені за даними 1.26.30: блоки, змінені пізніше, стануть `info_update`.
+- До `1.19.30` плагін сам проводить рукостискання `NetworkSettings` і підключається RakNet 11
+  (для цього сервери з `config.yml` замінюються на `BridgedServerInfo`).
+- `V766ToV776`: для `<= 1.21.50` притримує `StartGame` до `ItemComponent` і вбудовує реєстр предметів у `StartGame`.
+- `V786ToV800`: для `<= 1.21.70` переводить `BiomeDefinitionList` у NBT `definitions`.
+- `V1001ToV2168`: для `<= 1.26.30` розкладає `PlayerList`/`SetScore` на пакетні дії та збирає `CraftingData` у спільний список `craftingData`.
+- `V2225ToV2259`: перевіряє `blockNetworkIdsHashed`, реєструє словник предметів (за ID і назвою), доповнює `LoginPacket` (`ProfileHash` та інші обов'язкові поля `ClientData`), переводить `ChatPacket` → `TextPacket`.
+- `BlockRemapStep`: перекладає чанки, підчанки, `UpdateBlock`, `UpdateSubChunkBlocks`, блокові `LevelEvent` (частинки руйнування/удару) та `LevelSoundEvent`.
+- `ContentRemapStep`: фільтрує невідомі предмети/сутності, перекладає іконки `CreativeItemGroup` та фільтрує/перекладає рецепти `CraftingDataPacket`.
+- Таблиці блоків у `resources/blocks/` генерує `tools/gen_mappings.py` з `axolotl-pm/BedrockData` і `BedrockBlockUpgradeSchema` (`1.26.70`), включно із запасним підбором найближчого стану для `addedProperties` у `1.26.50–1.26.70` (сходи, паркани, повторювачі, риштування тощо). Точні відповідники записуються першими, тож `toServer()` завжди повертає канонічний стан сервера.
 
-## Як додати стару версію
-1. У `Versions.defaults()`: `registry.register(503, 527, V503ToV527::new)` (або `CodecOnlyStep::new`).
-2. Додайте версію в `tools/gen_mappings.py` і `BlockMapping.TABLES`, перегенеруйте таблиці.
-3. Для 1.18 і старіших перевірте формат біомів та чанків.
-
-## Чого ще немає
-- рецептів: CraftingData очищається, тому крафт у старих клієнтів не працює;
-- перекладу звуків, частинок та іншої metadata;
-- невідомий предмет показується як порожній слот, невідома сутність не створюється;
-  перейменовані предмети теж вважаються невідомими;
-- доповнення skin/client data, якщо сервер вимагатиме нових полів (`PreClientDataSetEvent`);
-- пакети, які не вдалося перекодувати, відкидаються з попередженням у лозі.
+## Обмеження
+- невідомий предмет показується як порожній слот (а рецепт із ним пропускається), невідома сутність не створюється;
+- пакети, які не вдалося перекодувати, відкидаються з попередженням у лозі;
+- тести перевіряють перекодування всіх 46 записів `ProtocolVersion` (`527–2225`), але живу гру все одно варто перевірити з реальними клієнтами.
