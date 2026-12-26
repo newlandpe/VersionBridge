@@ -36,8 +36,15 @@ public final class InventoryCompatibilityHarness {
             InventoryContentPacket content = new InventoryContentPacket();
             content.setContainerId(0);
             content.setContents(List.of(ItemData.AIR));
+            BedrockPacketWrapper contentWire = encode(SERVER, content);
+            List<BedrockPacketWrapper> contentOut;
+            try {
+                contentOut = session.clientbound(contentWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                contentWire.release();
+            }
             InventoryContentPacket decodedContent = (InventoryContentPacket) assertTranslated(
-                    session.clientbound(encode(SERVER, content), ByteBufAllocator.DEFAULT), CLIENT,
+                    contentOut, CLIENT,
                     PacketRecipient.CLIENT, InventoryContentPacket.class, "server inventory content to 1.19.0");
             require(decodedContent.getContainerId() == 0 && decodedContent.getContents().size() == 1,
                     "inventory contents changed during translation");
@@ -46,15 +53,28 @@ public final class InventoryCompatibilityHarness {
             slot.setContainerId(0);
             slot.setSlot(0);
             slot.setItem(ItemData.AIR);
+            BedrockPacketWrapper slotWire = encode(SERVER, slot);
+            List<BedrockPacketWrapper> slotOut;
+            try {
+                slotOut = session.clientbound(slotWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                slotWire.release();
+            }
             InventorySlotPacket decodedSlot = (InventorySlotPacket) assertTranslated(
-                    session.clientbound(encode(SERVER, slot), ByteBufAllocator.DEFAULT), CLIENT,
+                    slotOut, CLIENT,
                     PacketRecipient.CLIENT, InventorySlotPacket.class, "server inventory slot to 1.19.0");
             require(decodedSlot.getContainerId() == 0 && decodedSlot.getSlot() == 0,
                     "inventory slot changed during translation");
 
             InventoryTransactionPacket transaction = new InventoryTransactionPacket();
             transaction.setTransactionType(org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventoryTransactionType.NORMAL);
-            var serverbound = session.serverbound(encode(CLIENT, transaction), ByteBufAllocator.DEFAULT);
+            BedrockPacketWrapper txWire = encode(CLIENT, transaction);
+            List<BedrockPacketWrapper> serverbound;
+            try {
+                serverbound = session.serverbound(txWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                txWire.release();
+            }
             InventoryTransactionPacket decodedTransaction = (InventoryTransactionPacket) assertTranslated(
                     serverbound, SERVER, PacketRecipient.SERVER,
                     InventoryTransactionPacket.class, "1.19.0 inventory transaction to server");
@@ -62,8 +82,15 @@ public final class InventoryCompatibilityHarness {
                     "inventory transaction type changed during translation");
 
             ItemStackRequestPacket request = new ItemStackRequestPacket();
+            BedrockPacketWrapper requestWire = encode(CLIENT, request);
+            List<BedrockPacketWrapper> requestOut;
+            try {
+                requestOut = session.serverbound(requestWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                requestWire.release();
+            }
             ItemStackRequestPacket decodedRequest = (ItemStackRequestPacket) assertTranslated(
-                    session.serverbound(encode(CLIENT, request), ByteBufAllocator.DEFAULT), SERVER,
+                    requestOut, SERVER,
                     PacketRecipient.SERVER, ItemStackRequestPacket.class, "1.19.0 item stack request to server");
             require(decodedRequest.getRequests().isEmpty(), "empty item stack request changed during translation");
 
@@ -73,8 +100,15 @@ public final class InventoryCompatibilityHarness {
                     new ItemStackRequestAction[]{new CraftLoomAction("flo", 0)},
                     new String[0],
                     TextProcessingEventOrigin.BLOCK_ENTITY_DATA_TEXT));
+            BedrockPacketWrapper loomWire = encode(CLIENT, loomRequest);
+            List<BedrockPacketWrapper> loomOut;
+            try {
+                loomOut = session.serverbound(loomWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                loomWire.release();
+            }
             ItemStackRequestPacket decodedLoom = (ItemStackRequestPacket) assertTranslated(
-                    session.serverbound(encode(CLIENT, loomRequest), ByteBufAllocator.DEFAULT), SERVER,
+                    loomOut, SERVER,
                     PacketRecipient.SERVER, ItemStackRequestPacket.class, "1.19.0 loom request to server");
             require(decodedLoom.getRequests().size() == 1
                     && decodedLoom.getRequests().get(0).getActions().length == 1

@@ -7,8 +7,8 @@ javac -proc:none --release 17 -cp libs/Waterdog.jar -d build/classes $(find src/
 cp -r src/main/resources/. build/classes/
 jar --create --file build/VersionBridge.jar -C build/classes .
 javac -proc:none -cp libs/Waterdog.jar:build/classes -d build/test $(find src/test -name "*.java")
-java -cp libs/Waterdog.jar:build/classes:build/test SelfTest
-java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.HandshakeTest
-java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.AllVersionsTest
-java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.InventoryCompatibilityHarness
-java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.ProtocolAuditTest
+java -Dio.netty.leakDetection.level=PARANOID -cp libs/Waterdog.jar:build/classes:build/test SelfTest
+java -Dio.netty.leakDetection.level=PARANOID -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.HandshakeTest
+java -Dio.netty.leakDetection.level=PARANOID -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.AllVersionsTest
+java -Dio.netty.leakDetection.level=PARANOID -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.InventoryCompatibilityHarness
+java -Dio.netty.leakDetection.level=PARANOID -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.ProtocolAuditTest

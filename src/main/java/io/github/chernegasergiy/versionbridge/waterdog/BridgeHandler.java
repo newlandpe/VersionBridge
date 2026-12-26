@@ -6,6 +6,7 @@ import io.github.chernegasergiy.versionbridge.core.TranslationSession;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
+import io.netty.util.ReferenceCountUtil;
 import java.util.ArrayList;
 import java.util.List;
 import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
@@ -49,8 +50,15 @@ final class BridgeHandler extends ChannelDuplexHandler {
             ctx.writeAndFlush(login);
             return;
         }
-        if (!translate(ctx, batch, true)) {
-            batch.release();
+        boolean kept;
+        try {
+            kept = translate(ctx, batch, true);
+        } catch (Throwable t) {
+            ReferenceCountUtil.safeRelease(batch);
+            throw t;
+        }
+        if (!kept) {
+            ReferenceCountUtil.safeRelease(batch);
             return;
         }
         ctx.fireChannelRead(batch);
@@ -72,18 +80,32 @@ final class BridgeHandler extends ChannelDuplexHandler {
             ctx.write(message, promise);
             return;
         }
-        if (!translate(ctx, batch, false)) {
-            batch.release();
+        boolean kept;
+        try {
+            kept = translate(ctx, batch, false);
+        } catch (Throwable t) {
+            ReferenceCountUtil.safeRelease(batch);
+            throw t;
+        }
+        if (!kept) {
+            ReferenceCountUtil.safeRelease(batch);
             promise.setSuccess();
             return;
         }
         boolean login = batch.getPackets().stream().anyMatch(p -> p.getPacketId() == LOGIN_ID);
         if (login && session.clientProtocol() < 554) {
             pendingLogin = batch;
-            promise.setSuccess();
             var out = BedrockBatchWrapper.newInstance();
-            out.getPackets().add(session.requestNetworkSettings(ctx.alloc()));
-            out.modify();
+            try {
+                out.getPackets().add(session.requestNetworkSettings(ctx.alloc()));
+                out.modify();
+            } catch (Throwable t) {
+                pendingLogin = null;
+                ReferenceCountUtil.safeRelease(batch);
+                ReferenceCountUtil.safeRelease(out);
+                throw t;
+            }
+            promise.setSuccess();
             ctx.write(out);
             return;
         }
@@ -101,15 +123,32 @@ final class BridgeHandler extends ChannelDuplexHandler {
 
     /** @return false if nothing remains in the batch */
     private boolean translate(ChannelHandlerContext ctx, BedrockBatchWrapper batch, boolean toClient) {
-        List<BedrockPacketWrapper> translated = new ArrayList<>(batch.getPackets().size());
-        for (BedrockPacketWrapper packet : batch.getPackets()) {
-            translated.addAll(toClient
-                    ? session.clientbound(packet, ctx.alloc())
-                    : session.serverbound(packet, ctx.alloc()));
-            packet.release();
+        List<BedrockPacketWrapper> source = batch.getPackets();
+        List<BedrockPacketWrapper> translated = new ArrayList<>(source.size());
+        int index = 0;
+        try {
+            for (; index < source.size(); index++) {
+                BedrockPacketWrapper packet = source.get(index);
+                try {
+                    translated.addAll(toClient
+                            ? session.clientbound(packet, ctx.alloc())
+                            : session.serverbound(packet, ctx.alloc()));
+                } finally {
+                    ReferenceCountUtil.safeRelease(packet);
+                }
+            }
+        } catch (Throwable t) {
+            for (int i = index + 1; i < source.size(); i++) {
+                ReferenceCountUtil.safeRelease(source.get(i));
+            }
+            for (BedrockPacketWrapper out : translated) {
+                ReferenceCountUtil.safeRelease(out);
+            }
+            source.clear();
+            throw t;
         }
-        batch.getPackets().clear();
-        batch.getPackets().addAll(translated);
+        source.clear();
+        source.addAll(translated);
         batch.modify();
         return !translated.isEmpty();
     }
@@ -130,7 +169,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
                     });
                     return packet;
                 } finally {
-                    buf.release();
+                    ReferenceCountUtil.safeRelease(buf);
                 }
             }
         }

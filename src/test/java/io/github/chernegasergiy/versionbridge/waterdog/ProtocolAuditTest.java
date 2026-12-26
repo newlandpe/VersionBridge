@@ -171,14 +171,25 @@ public final class ProtocolAuditTest {
         open.setType(ContainerType.INVENTORY);
         open.setBlockPosition(Vector3i.ZERO);
         open.setUniqueEntityId(-1);
-        session.clientbound(encodePacket(serverCodec, open, PacketRecipient.CLIENT), ByteBufAllocator.DEFAULT)
-                .forEach(BedrockPacketWrapper::release);
+        BedrockPacketWrapper openWire = encodePacket(serverCodec, open, PacketRecipient.CLIENT);
+        try {
+            session.clientbound(openWire, ByteBufAllocator.DEFAULT)
+                    .forEach(BedrockPacketWrapper::release);
+        } finally {
+            openWire.release();
+        }
 
         ContainerClosePacket close = new ContainerClosePacket();
         close.setId((byte) 2);
         close.setType(protocol < 685 ? null : ContainerType.INVENTORY);
         close.setServerInitiated(false);
-        var closeOut = session.serverbound(encodePacket(clientCodec, close, PacketRecipient.SERVER), ByteBufAllocator.DEFAULT);
+        BedrockPacketWrapper closeWire = encodePacket(clientCodec, close, PacketRecipient.SERVER);
+        List<BedrockPacketWrapper> closeOut;
+        try {
+            closeOut = session.serverbound(closeWire, ByteBufAllocator.DEFAULT);
+        } finally {
+            closeWire.release();
+        }
         if (closeOut.size() != 1) {
             record(issues, "ContainerClosePacket C->S", protocol + " dropped");
         } else {
@@ -211,7 +222,13 @@ public final class ProtocolAuditTest {
                 : org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction.PredictedResult.SUCCESS);
         tx.setHand(protocol < 2193 ? null
                 : org.cloudburstmc.protocol.bedrock.data.inventory.HandSlot.MAINHAND);
-        var txOut = session.serverbound(encodePacket(clientCodec, tx, PacketRecipient.SERVER), ByteBufAllocator.DEFAULT);
+        BedrockPacketWrapper txWire = encodePacket(clientCodec, tx, PacketRecipient.SERVER);
+        List<BedrockPacketWrapper> txOut;
+        try {
+            txOut = session.serverbound(txWire, ByteBufAllocator.DEFAULT);
+        } finally {
+            txWire.release();
+        }
         if (txOut.size() != 1) {
             record(issues, "InventoryTransactionPacket(ITEM_USE) C->S", protocol + " dropped");
         } else {
@@ -231,7 +248,13 @@ public final class ProtocolAuditTest {
                         new ItemStackRequestSlotData(ContainerSlotType.CREATED_OUTPUT, 50, -15, srcName),
                         new ItemStackRequestSlotData(ContainerSlotType.HOTBAR, 0, 0, dstName))
         }, new String[0]));
-        var reqOut = session.serverbound(encodePacket(clientCodec, req, PacketRecipient.SERVER), ByteBufAllocator.DEFAULT);
+        BedrockPacketWrapper reqWire = encodePacket(clientCodec, req, PacketRecipient.SERVER);
+        List<BedrockPacketWrapper> reqOut;
+        try {
+            reqOut = session.serverbound(reqWire, ByteBufAllocator.DEFAULT);
+        } finally {
+            reqWire.release();
+        }
         if (reqOut.size() != 1) {
             record(issues, "ItemStackRequestPacket(CraftCreative+Place) C->S", protocol + " dropped");
         } else {
@@ -352,8 +375,8 @@ public final class ProtocolAuditTest {
     private static BedrockPacket decodePacket(BedrockCodec codec, BedrockPacketWrapper wrapper, PacketRecipient recipient) {
         BedrockCodecHelper helper = newHelper(codec);
         ByteBuf buf = wrapper.getPacketBuffer().retainedSlice();
-        VarInts.readUnsignedInt(buf);
         try {
+            VarInts.readUnsignedInt(buf);
             return codec.tryDecode(helper, buf, wrapper.getPacketId(), recipient);
         } finally {
             buf.release();

@@ -6,6 +6,7 @@ import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.ReferenceCountUtil;
+import io.netty.util.ReferenceCounted;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
@@ -108,14 +109,18 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         int sender = wrapper.getSenderSubClientId();
         int target = wrapper.getTargetSubClientId();
         List<BedrockPacketWrapper> result = new ArrayList<>(1);
+        List<BedrockPacket> packets = null;
+        List<BedrockPacket> next = null;
+        int writeIndex = 0;
+        boolean writing = false;
         try {
             BedrockPacket packet = read(wrapper, from, rawFromHelper, fromHelper, fallback, fallbackHelper, recipient, alloc);
+            packets = List.of(packet);
             observe(packet);
-            List<BedrockPacket> packets = List.of(packet);
             // Toward the client, start with the newest step; toward the server, start with the oldest.
             for (int i = 0; i < steps.size(); i++) {
                 ProtocolStep step = steps.get(toClient ? steps.size() - 1 - i : i);
-                List<BedrockPacket> next = new ArrayList<>(1);
+                next = new ArrayList<>(1);
                 for (BedrockPacket p : packets) {
                     if (toClient) {
                         step.clientbound(p, this, next::add);
@@ -124,6 +129,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                     }
                 }
                 packets = next;
+                next = null;
             }
             if (trace) {
                 // Log names only: Login content contains player tokens.
@@ -147,17 +153,55 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                     }
                 }
             }
-            for (BedrockPacket p : packets) {
-                BedrockPacketWrapper written = write(p, toClient, sender, target, alloc);
+            writing = true;
+            for (; writeIndex < packets.size(); writeIndex++) {
+                BedrockPacketWrapper written = write(packets.get(writeIndex), toClient, sender, target, alloc);
                 if (written != null) {
                     result.add(written);
                 }
             }
-        } catch (Exception e) {
-            warnOnce("Packet " + wrapper.getPacketId() + (toClient ? " from server" : " from client")
-                    + " failed to translate and was dropped: " + e);
+        } catch (Throwable t) {
+            releasePackets(packets, next, writing ? writeIndex + 1 : 0);
+            for (BedrockPacketWrapper out : result) {
+                ReferenceCountUtil.safeRelease(out);
+            }
+            result.clear();
+            if (t instanceof Exception e) {
+                warnOnce("Packet " + wrapper.getPacketId() + (toClient ? " from server" : " from client")
+                        + " failed to translate and was dropped: " + e);
+            } else {
+                throw t;
+            }
         }
         return result;
+    }
+
+    private static void releasePackets(List<BedrockPacket> packets, List<BedrockPacket> next, int startIndex) {
+        if ((packets == null || startIndex >= packets.size()) && (next == null || next.isEmpty())) {
+            return;
+        }
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (packets != null) {
+            for (int i = startIndex; i < packets.size(); i++) {
+                Object p = packets.get(i);
+                if (p != null && seen.add(p)) {
+                    releaseIfLive(p);
+                }
+            }
+        }
+        if (next != null) {
+            for (BedrockPacket p : next) {
+                if (p != null && seen.add(p)) {
+                    releaseIfLive(p);
+                }
+            }
+        }
+    }
+
+    private static void releaseIfLive(Object obj) {
+        if (obj instanceof ReferenceCounted rc && rc.refCnt() > 0) {
+            ReferenceCountUtil.safeRelease(rc);
+        }
     }
 
     private BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper encodeHelper,
@@ -167,27 +211,31 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         int id = wrapper.getPacketId();
         if (wrapper.getPacketBuffer() != null) {
             buf = wrapper.getPacketBuffer().retainedSlice();
-            VarInts.readUnsignedInt(buf); // header
-        } else {
-            // The proxy created an object without a buffer: serialize it to get an independent copy.
-            BedrockPacket source = wrapper.getPacket();
-            if (source instanceof UnknownPacket unknown) {
-                id = unknown.getPacketId();
-                buf = unknown.getPayload().retainedDuplicate();
-                try {
-                    return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
-                } finally {
-                    buf.release();
-                }
+            try {
+                VarInts.readUnsignedInt(buf); // header
+                return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
+            } finally {
+                ReferenceCountUtil.safeRelease(buf);
             }
-            id = codec.getPacketDefinition(source.getClass()).getId();
-            buf = alloc.buffer();
-            codec.tryEncode(encodeHelper, buf, source);
         }
+        // The proxy created an object without a buffer: serialize it to get an independent copy.
+        BedrockPacket source = wrapper.getPacket();
+        if (source instanceof UnknownPacket unknown) {
+            id = unknown.getPacketId();
+            buf = unknown.getPayload().retainedDuplicate();
+            try {
+                return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
+            } finally {
+                ReferenceCountUtil.safeRelease(buf);
+            }
+        }
+        id = codec.getPacketDefinition(source.getClass()).getId();
+        buf = alloc.buffer();
         try {
+            codec.tryEncode(encodeHelper, buf, source);
             return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
         } finally {
-            buf.release();
+            ReferenceCountUtil.safeRelease(buf);
         }
     }
 
@@ -217,7 +265,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                     + " returned UnknownPacket");
             return recovered;
         } finally {
-            fallbackBuffer.release();
+            ReferenceCountUtil.safeRelease(fallbackBuffer);
         }
     }
 
@@ -276,10 +324,8 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                     + codec.getProtocolVersion() + ": " + e);
             return null;
         } finally {
-            if (buf != null) {
-                buf.release();
-            }
-            ReferenceCountUtil.release(packet);
+            ReferenceCountUtil.safeRelease(buf);
+            releaseIfLive(packet);
         }
     }
 
