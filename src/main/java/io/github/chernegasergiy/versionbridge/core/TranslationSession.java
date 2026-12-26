@@ -2,11 +2,13 @@ package io.github.chernegasergiy.versionbridge.core;
 
 import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
+import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.ReferenceCountUtil;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.protocol.bedrock.PacketDirection;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
@@ -15,6 +17,8 @@ import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.definitions.*;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataMap;
+import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.ItemDescriptorWithCount;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.common.DefinitionRegistry;
@@ -26,9 +30,17 @@ import org.cloudburstmc.protocol.common.util.VarInts;
 public final class TranslationSession implements TranslationContext, AutoCloseable {
     private final BedrockCodec clientCodec;
     private final BedrockCodec serverCodec;
-    private final BedrockCodecHelper clientHelper;
-    private final BedrockCodecHelper serverHelper;
+    private final BedrockCodecHelper rawClientHelper;
+    private final BedrockCodecHelper rawServerHelper;
+    private final BedrockCodecHelper clientReadHelper;
+    private final BedrockCodecHelper serverReadHelper;
+    private final BedrockCodecHelper clientWriteHelper;
+    private final BedrockCodecHelper serverWriteHelper;
     private final EntityDataSanitizer entityDataSanitizer;
+    private UnaryOperator<ItemData> itemToClient = UnaryOperator.identity();
+    private UnaryOperator<ItemData> itemToServer = UnaryOperator.identity();
+    private UnaryOperator<ItemDescriptorWithCount> ingredientToClient = UnaryOperator.identity();
+    private UnaryOperator<ItemDescriptorWithCount> ingredientToServer = UnaryOperator.identity();
     private final List<ProtocolStep> steps;
     private final Consumer<String> logger;
     private final Consumer<String> rejecter;
@@ -47,9 +59,23 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         this.rejecter = rejecter;
         this.clientCodec = clientCodec;
         this.serverCodec = serverCodec;
-        this.clientHelper = newHelper(clientCodec);
-        this.serverHelper = newHelper(serverCodec);
-        this.entityDataSanitizer = EntityDataSanitizer.forHelper(clientHelper);
+        this.rawClientHelper = newHelper(clientCodec);
+        this.rawServerHelper = newHelper(serverCodec);
+        this.clientReadHelper = newHelper(clientCodec);
+        this.serverReadHelper = newHelper(serverCodec);
+        this.entityDataSanitizer = EntityDataSanitizer.forHelper(rawClientHelper);
+        this.clientWriteHelper = TranslatingCodecHelper.wrap(
+                rawClientHelper,
+                item -> itemToClient.apply(item),
+                ingredient -> ingredientToClient.apply(ingredient),
+                this::sanitizeEntityData
+        );
+        this.serverWriteHelper = TranslatingCodecHelper.wrap(
+                rawServerHelper,
+                item -> itemToServer.apply(item),
+                ingredient -> ingredientToServer.apply(ingredient),
+                ignored -> {}
+        );
         this.steps = steps;
         this.logger = logger;
     }
@@ -72,15 +98,16 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
 
     private List<BedrockPacketWrapper> translate(BedrockPacketWrapper wrapper, ByteBufAllocator alloc, boolean toClient) {
         BedrockCodec from = toClient ? serverCodec : clientCodec;
-        BedrockCodecHelper fromHelper = toClient ? serverHelper : clientHelper;
+        BedrockCodecHelper rawFromHelper = toClient ? rawServerHelper : rawClientHelper;
+        BedrockCodecHelper fromHelper = toClient ? serverReadHelper : clientReadHelper;
         BedrockCodec fallback = toClient ? clientCodec : serverCodec;
-        BedrockCodecHelper fallbackHelper = toClient ? clientHelper : serverHelper;
+        BedrockCodecHelper fallbackHelper = toClient ? clientReadHelper : serverReadHelper;
         PacketRecipient recipient = toClient ? PacketRecipient.CLIENT : PacketRecipient.SERVER;
         int sender = wrapper.getSenderSubClientId();
         int target = wrapper.getTargetSubClientId();
         List<BedrockPacketWrapper> result = new ArrayList<>(1);
         try {
-            BedrockPacket packet = read(wrapper, from, fromHelper, fallback, fallbackHelper, recipient, alloc);
+            BedrockPacket packet = read(wrapper, from, rawFromHelper, fromHelper, fallback, fallbackHelper, recipient, alloc);
             observe(packet);
             List<BedrockPacket> packets = List.of(packet);
             // Toward the client, start with the newest step; toward the server, start with the oldest.
@@ -131,8 +158,8 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         return result;
     }
 
-    private BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper helper,
-                               BedrockCodec fallback, BedrockCodecHelper fallbackHelper,
+    private BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper encodeHelper,
+                               BedrockCodecHelper decodeHelper, BedrockCodec fallback, BedrockCodecHelper fallbackHelper,
                                PacketRecipient recipient, ByteBufAllocator alloc) {
         ByteBuf buf;
         int id = wrapper.getPacketId();
@@ -146,17 +173,17 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 id = unknown.getPacketId();
                 buf = unknown.getPayload().retainedDuplicate();
                 try {
-                    return decodeWithFallback(id, buf, codec, helper, fallback, fallbackHelper, recipient);
+                    return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
                 } finally {
                     buf.release();
                 }
             }
             id = codec.getPacketDefinition(source.getClass()).getId();
             buf = alloc.buffer();
-            codec.tryEncode(helper, buf, source);
+            codec.tryEncode(encodeHelper, buf, source);
         }
         try {
-            return decodeWithFallback(id, buf, codec, helper, fallback, fallbackHelper, recipient);
+            return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
         } finally {
             buf.release();
         }
@@ -218,10 +245,23 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 return null;
             }
             int id = codec.getPacketDefinition(packet.getClass()).getId();
+            BedrockCodecHelper helper = toClient ? clientWriteHelper : serverWriteHelper;
             buf = alloc.buffer();
             VarInts.writeUnsignedInt(buf, id & 0x3ff | (sender & 3) << 10 | (target & 3) << 12);
             int headerLength = buf.readableBytes();
-            codec.tryEncode(toClient ? clientHelper : serverHelper, buf, packet);
+            try {
+                codec.tryEncode(helper, buf, packet);
+            } catch (Exception first) {
+                if (!hasCause(first, NullPointerException.class) || !MethodHandleNormalizer.fillNulls(packet)) {
+                    throw first;
+                }
+                buf.clear();
+                VarInts.writeUnsignedInt(buf, id & 0x3ff | (sender & 3) << 10 | (target & 3) << 12);
+                headerLength = buf.readableBytes();
+                codec.tryEncode(helper, buf, packet);
+                warnOnce("Auto-filled null field(s) in " + packet.getClass().getSimpleName()
+                        + " for protocol " + codec.getProtocolVersion());
+            }
             BedrockPacketWrapper wrapper = BedrockPacketWrapper.create(id, sender, target, null, buf);
             wrapper.setHeaderLength((byte) headerLength);
             buf = null;
@@ -238,6 +278,15 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         }
     }
 
+    private static boolean hasCause(Throwable error, Class<? extends Throwable> target) {
+        for (Throwable cur = error; cur != null; cur = cur.getCause()) {
+            if (target.isInstance(cur)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void observe(BedrockPacket packet) {
         if (packet instanceof CameraPresetsPacket presets) {
             SimpleDefinitionRegistry.Builder<NamedDefinition> builder = SimpleDefinitionRegistry.builder();
@@ -246,19 +295,51 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 builder.add(new SimpleNamedDefinition(preset.getIdentifier(), id++));
             }
             var registry = builder.build();
-            clientHelper.setCameraPresetDefinitions(registry);
-            serverHelper.setCameraPresetDefinitions(registry);
+            rawClientHelper.setCameraPresetDefinitions(registry);
+            rawServerHelper.setCameraPresetDefinitions(registry);
+            clientReadHelper.setCameraPresetDefinitions(registry);
+            serverReadHelper.setCameraPresetDefinitions(registry);
         }
     }
 
     @Override
     public void serverItemDefinitions(Collection<ItemDefinition> definitions) {
-        serverHelper.setItemDefinitions(itemRegistry(definitions));
+        DefinitionRegistry<ItemDefinition> registry = itemRegistry(definitions);
+        rawServerHelper.setItemDefinitions(registry);
+        serverReadHelper.setItemDefinitions(registry);
     }
 
     @Override
     public void clientItemDefinitions(Collection<ItemDefinition> definitions) {
-        clientHelper.setItemDefinitions(itemRegistry(definitions));
+        DefinitionRegistry<ItemDefinition> registry = itemRegistry(definitions);
+        rawClientHelper.setItemDefinitions(registry);
+        clientReadHelper.setItemDefinitions(registry);
+    }
+
+    @Override
+    public void blockMapping(BlockMapping mapping) {
+        if (mapping == null) {
+            return;
+        }
+        serverReadHelper.setBlockDefinitions(registry(new HashMap<>(),
+                serverHash -> serverHash == 0
+                        ? new TranslatedBlockDefinition(0, true)
+                        : new TranslatedBlockDefinition(mapping.toClient(serverHash), mapping.knows(serverHash))));
+        clientReadHelper.setBlockDefinitions(registry(new HashMap<>(),
+                clientId -> new TranslatedBlockDefinition(mapping.toServer(clientId), true)));
+    }
+
+    @Override
+    public void itemRemappers(
+            UnaryOperator<ItemData> toClient,
+            UnaryOperator<ItemData> toServer,
+            UnaryOperator<ItemDescriptorWithCount> ingredientToClient,
+            UnaryOperator<ItemDescriptorWithCount> ingredientToServer
+    ) {
+        this.itemToClient = toClient;
+        this.itemToServer = toServer;
+        this.ingredientToClient = ingredientToClient;
+        this.ingredientToServer = ingredientToServer;
     }
 
     @Override
