@@ -52,11 +52,18 @@ class Scenario extends PluginBase implements Listener{
 			$zombie = new Zombie(Location::fromObject($pos->add(0, 0, 3), $world));
 			$zombie->spawnToAll();
 
-			$player->sendMessage("e2e");
-			$breakPos = $pos->add(2, 0, 0);
-			$player->sendMessage("E2E_READY " . $breakPos->getX() . " " . $breakPos->getY() . " " . $breakPos->getZ());
-			$player->sendTitle("e2e");
-			$this->getLogger()->info("SCENARIO_DONE");
+			// Chat leaves at once, but inventory slots are only synced on the next
+			// session tick. Wait, so the bot holds the items before E2E_READY.
+			$this->getScheduler()->scheduleDelayedTask(new ClosureTask(function() use ($player, $pos) : void{
+				if(!$player->isConnected()){
+					return;
+				}
+				$player->sendMessage("e2e");
+				$breakPos = $pos->add(2, 0, 0);
+				$player->sendMessage("E2E_READY " . $breakPos->getX() . " " . $breakPos->getY() . " " . $breakPos->getZ());
+				$player->sendTitle("e2e");
+				$this->getLogger()->info("SCENARIO_DONE");
+			}), 20);
 		}), 100);
 	}
 
