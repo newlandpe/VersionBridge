@@ -7,17 +7,11 @@ import io.github.chernegasergiy.versionbridge.block.ChunkRewriter;
 import io.github.chernegasergiy.versionbridge.content.KnownBiomeIds;
 import io.netty.buffer.ByteBuf;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
-import org.cloudburstmc.nbt.NbtMap;
-import org.cloudburstmc.protocol.bedrock.data.BlockChangeEntry;
 import org.cloudburstmc.protocol.bedrock.data.LevelEvent;
 import org.cloudburstmc.protocol.bedrock.data.SoundEvent;
 import org.cloudburstmc.protocol.bedrock.data.SubChunkData;
-import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
-import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
-import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 
 /** Runs closest to the client: translates block IDs to the palette for its version. */
@@ -59,6 +53,7 @@ public final class BlockRemapStep implements ProtocolStep {
             biomeIds = KnownBiomeIds.load(context.clientProtocol());
             if (start.isBlockNetworkIdsHashed()) {
                 mapping = BlockMapping.forProtocol(context.clientProtocol());
+                context.blockMapping(mapping);
                 start.setBlockRegistryChecksum(0);
             } else {
                 context.warnOnce("Server does not use hashed block IDs: block translation disabled");
@@ -87,11 +82,6 @@ public final class BlockRemapStep implements ProtocolStep {
                         old.release();
                     }
                 }
-            } else if (packet instanceof UpdateBlockPacket update) {
-                update.setDefinition(toClient(update.getDefinition()));
-            } else if (packet instanceof UpdateSubChunkBlocksPacket update) {
-                remap(update.getStandardBlocks());
-                remap(update.getExtraBlocks());
             } else if (packet instanceof LevelEventPacket event && event.getType() instanceof LevelEvent levelEvent) {
                 if (BLOCK_LEVEL_EVENTS.contains(levelEvent)) {
                     event.setData(mapping.toClient(event.getData()));
@@ -121,13 +111,6 @@ public final class BlockRemapStep implements ProtocolStep {
             // Cached chunks cannot be rewritten.
             cache.setSupported(false);
         } else if (mapping != null) {
-            ItemUseTransaction use = packet instanceof PlayerAuthInputPacket input ? input.getItemUseTransaction() : null;
-            if (use != null && use.getBlockDefinition() != null) {
-                use.setBlockDefinition(toServer(use.getBlockDefinition()));
-            }
-            if (packet instanceof InventoryTransactionPacket transaction && transaction.getBlockDefinition() != null) {
-                transaction.setBlockDefinition(toServer(transaction.getBlockDefinition()));
-            }
             if (packet instanceof LevelSoundEventPacket sound
                     && sound.getExtraData() != -1
                     && sound.getSound() != null
@@ -138,25 +121,8 @@ public final class BlockRemapStep implements ProtocolStep {
         out.accept(packet);
     }
 
-    private void remap(List<BlockChangeEntry> entries) {
-        entries.replaceAll(e -> new BlockChangeEntry(e.getPosition(), toClient(e.getDefinition()),
-                e.getUpdateFlags(), e.getMessageEntityId(), e.getMessageType()));
-    }
-
-    private BlockDefinition toClient(BlockDefinition block) {
-        return definition(mapping.toClient(block.getRuntimeId()));
-    }
-
-    private BlockDefinition toServer(BlockDefinition block) {
-        return definition(mapping.toServer(block.getRuntimeId()));
-    }
-
     private int remapSoundExtraData(SoundEvent sound, int extraData) {
         if (extraData == -1 || sound == null || !BLOCK_SOUND_EVENTS.contains(sound)) return extraData;
         return mapping.toClient(extraData);
-    }
-
-    private static BlockDefinition definition(int id) {
-        return new SimpleBlockDefinition("unknown", id, NbtMap.EMPTY);
     }
 }

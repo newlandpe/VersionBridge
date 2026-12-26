@@ -6,6 +6,7 @@ import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.content.KnownContent;
 import io.github.chernegasergiy.versionbridge.content.KnownItems;
 import io.github.chernegasergiy.versionbridge.content.KnownEntityRuntimeIds;
+import io.github.chernegasergiy.versionbridge.core.TranslatedBlockDefinition;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayList;
@@ -83,6 +84,12 @@ public final class ContentRemapStep implements ProtocolStep {
             if (knownBlocks != null && start.getBlockProperties() != null) {
                 start.getBlockProperties().removeIf(property -> !knownBlocks.contains(property.getName()));
             }
+            context.itemRemappers(
+                    this::toClient,
+                    this::toServer,
+                    this::remapIngredientForWrite,
+                    this::remapIngredientToServer
+            );
             serverItems.clear();
             serverItemsById.clear();
             clientItems.clear();
@@ -107,25 +114,6 @@ public final class ContentRemapStep implements ProtocolStep {
             filterEntityIdentifiers(identifiers);
         } else if (packet instanceof BiomeDefinitionListPacket definitions) {
             filterBiomeDefinitions(definitions);
-        } else if (packet instanceof InventoryContentPacket content) {
-            content.getContents().replaceAll(this::toClient);
-            content.setStorageItem(toClient(content.getStorageItem()));
-        } else if (packet instanceof InventorySlotPacket slot) {
-            slot.setItem(toClient(slot.getItem()));
-            slot.setStorageItem(toClient(slot.getStorageItem()));
-        } else if (packet instanceof MobEquipmentPacket equipment) {
-            equipment.setItem(toClient(equipment.getItem()));
-        } else if (packet instanceof MobArmorEquipmentPacket armor) {
-            armor.setHelmet(toClient(armor.getHelmet()));
-            armor.setChestplate(toClient(armor.getChestplate()));
-            armor.setLeggings(toClient(armor.getLeggings()));
-            armor.setBoots(toClient(armor.getBoots()));
-            armor.setBody(toClient(armor.getBody()));
-        } else if (packet instanceof VirtualContainerOpenPacket container) {
-            container.getSlots().replaceAll(this::toClient);
-        } else if (packet instanceof CraftingEventPacket crafting) {
-            crafting.getInputs().replaceAll(this::toClient);
-            crafting.getOutputs().replaceAll(this::toClient);
         } else if (packet instanceof CreativeContentPacket creative) {
             // Preserve group indexes so CreativeItemData.groupId remains correct.
             creative.getGroups().replaceAll(g -> new CreativeItemGroup(
@@ -152,7 +140,6 @@ public final class ContentRemapStep implements ProtocolStep {
             if (item == ItemData.AIR) return;
             dropped.setItemInHand(item);
         } else if (packet instanceof AddPlayerPacket player) {
-            player.setHand(toClient(player.getHand()));
             remapMetadata(player.getMetadata(), player.getRuntimeEntityId(), context);
         } else if (packet instanceof AddEntityPacket entity) {
             uniqueToRuntime.put(entity.getUniqueEntityId(), entity.getRuntimeEntityId());
@@ -187,57 +174,12 @@ public final class ContentRemapStep implements ProtocolStep {
 
     @Override
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
-        if (packet instanceof InventoryTransactionPacket transaction) {
-            if (transaction.getItemInHand() != null) {
-                transaction.setItemInHand(toServer(transaction.getItemInHand()));
-            }
-            remapActions(transaction.getActions());
-        } else if (packet instanceof PlayerAuthInputPacket input) {
-            ItemUseTransaction use = input.getItemUseTransaction();
-            if (use != null) {
-                if (use.getItemInHand() != null) use.setItemInHand(toServer(use.getItemInHand()));
-                remapActions(use.getActions());
-            }
-            if (input.getItemStackRequest() != null) {
-                input.setItemStackRequest(remapItemStackRequest(input.getItemStackRequest()));
-            }
-        } else if (packet instanceof ItemStackRequestPacket requests) {
-            remapItemStackRequests(requests);
-        } else if (packet instanceof CraftingEventPacket crafting) {
-            crafting.getInputs().replaceAll(this::toServer);
-            crafting.getOutputs().replaceAll(this::toServer);
-        } else if (packet instanceof MobEquipmentPacket equipment) {
-            equipment.setItem(toServer(equipment.getItem()));
-        }
         out.accept(packet);
     }
 
-    private void remapItemStackRequests(ItemStackRequestPacket packet) {
-        packet.getRequests().replaceAll(this::remapItemStackRequest);
-    }
-
-    private org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest remapItemStackRequest(
-            org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest request) {
-            var actions = request.getActions().clone();
-            for (int i = 0; i < actions.length; i++) {
-                var action = actions[i];
-                if (action instanceof org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftResultsDeprecatedAction results) {
-                    ItemData[] mapped = results.getResultItems().clone();
-                    for (int item = 0; item < mapped.length; item++) mapped[item] = toServer(mapped[item]);
-                    actions[i] = new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftResultsDeprecatedAction(
-                            mapped, results.getTimesCrafted());
-                } else if (action instanceof org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.AutoCraftRecipeAction craft) {
-                    List<ItemDescriptorWithCount> ingredients = new ArrayList<>(craft.getIngredients().size());
-                    for (ItemDescriptorWithCount ingredient : craft.getIngredients()) {
-                        ingredients.add(remapIngredientToServer(ingredient));
-                    }
-                    actions[i] = new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.AutoCraftRecipeAction(
-                            craft.getRecipeNetworkId(), craft.getTimesCrafted(), ingredients,
-                            craft.getNumberOfRequestedCrafts());
-                }
-            }
-            return new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest(
-                    request.getRequestId(), actions, request.getFilterStrings(), request.getTextProcessingEventOrigin());
+    private ItemDescriptorWithCount remapIngredientForWrite(ItemDescriptorWithCount ingredient) {
+        ItemDescriptorWithCount mapped = remapIngredient(ingredient);
+        return mapped != null ? mapped : ItemDescriptorWithCount.EMPTY;
     }
 
     private ItemDescriptorWithCount remapIngredientToServer(ItemDescriptorWithCount ingredient) {
@@ -538,16 +480,11 @@ public final class ContentRemapStep implements ProtocolStep {
         return req;
     }
 
-    private void remapActions(List<InventoryActionData> actions) {
-        actions.replaceAll(a -> new InventoryActionData(a.getSource(), a.getSlot(),
-                toServer(a.getFromItem()), toServer(a.getToItem()), a.getStackNetworkId()));
-    }
-
     private void remapMetadata(EntityDataMap metadata, long entity, TranslationContext context) {
         context.sanitizeEntityData(metadata);
         if (mapping == null) return;
         for (var entry : metadata.entrySet()) {
-            if (entry.getValue() instanceof BlockDefinition block) {
+            if (entry.getValue() instanceof BlockDefinition block && !(block instanceof TranslatedBlockDefinition)) {
                 entry.setValue(definition(mapping.toClient(block.getRuntimeId())));
             }
         }
@@ -572,6 +509,9 @@ public final class ContentRemapStep implements ProtocolStep {
         BlockDefinition block = item.getBlockDefinition();
         // 0 means "the item is not a block".
         if (mapping == null || block == null || block.getRuntimeId() == 0) return item;
+        if (block instanceof TranslatedBlockDefinition translated) {
+            return translated.known() ? item : ItemData.AIR;
+        }
         if (!mapping.knows(block.getRuntimeId())) return ItemData.AIR;
         return withBlock(item, mapping::toClient);
     }
@@ -585,7 +525,11 @@ public final class ContentRemapStep implements ProtocolStep {
         if (serverDefinition != null && serverDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
             item = item.toBuilder().definition(serverDefinition).build();
         }
-        if (mapping == null || item.getBlockDefinition() == null || item.getBlockDefinition().getRuntimeId() == 0) return item;
+        BlockDefinition block = item.getBlockDefinition();
+        if (mapping == null || block == null || block.getRuntimeId() == 0
+                || block instanceof TranslatedBlockDefinition) {
+            return item;
+        }
         return withBlock(item, mapping::toServer);
     }
 
