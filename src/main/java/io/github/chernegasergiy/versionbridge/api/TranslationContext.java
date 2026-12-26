@@ -2,6 +2,7 @@ package io.github.chernegasergiy.versionbridge.api;
 
 import java.util.Collection;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
+import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataMap;
 import org.cloudburstmc.protocol.bedrock.packet.LoginPacket;
 
 public interface TranslationContext {
@@ -12,6 +13,9 @@ public interface TranslationContext {
     /** Installs each side's item registry for packet decoding and encoding. */
     void serverItemDefinitions(Collection<ItemDefinition> definitions);
     void clientItemDefinitions(Collection<ItemDefinition> definitions);
+
+    /** Strips entity metadata keys and flags not registered in the client codec. */
+    void sanitizeEntityData(EntityDataMap metadata);
 
     /** A warning logged once per connection. */
     void warnOnce(String message);

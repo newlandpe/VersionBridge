@@ -14,6 +14,7 @@ import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
 import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.definitions.*;
+import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataMap;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.common.DefinitionRegistry;
@@ -27,6 +28,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private final BedrockCodec serverCodec;
     private final BedrockCodecHelper clientHelper;
     private final BedrockCodecHelper serverHelper;
+    private final EntityDataSanitizer entityDataSanitizer;
     private final List<ProtocolStep> steps;
     private final Consumer<String> logger;
     private final Consumer<String> rejecter;
@@ -47,6 +49,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         this.serverCodec = serverCodec;
         this.clientHelper = newHelper(clientCodec);
         this.serverHelper = newHelper(serverCodec);
+        this.entityDataSanitizer = EntityDataSanitizer.forHelper(clientHelper);
         this.steps = steps;
         this.logger = logger;
     }
@@ -122,8 +125,8 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 }
             }
         } catch (Exception e) {
-            warnOnce("Пакет " + wrapper.getPacketId() + (toClient ? " від сервера" : " від клієнта")
-                    + " не перекладено і відкинуто: " + e);
+            warnOnce("Packet " + wrapper.getPacketId() + (toClient ? " from server" : " from client")
+                    + " failed to translate and was dropped: " + e);
         }
         return result;
     }
@@ -135,7 +138,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         int id = wrapper.getPacketId();
         if (wrapper.getPacketBuffer() != null) {
             buf = wrapper.getPacketBuffer().retainedSlice();
-            VarInts.readUnsignedInt(buf); // заголовок
+            VarInts.readUnsignedInt(buf); // header
         } else {
             // The proxy created an object without a buffer: serialize it to get an independent copy.
             BedrockPacket source = wrapper.getPacket();
@@ -211,7 +214,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 return null;
             }
             if (codec.getPacketDefinition(packet.getClass()) == null) {
-                warnOnce(packet.getClass().getSimpleName() + " не існує у версії " + codec.getProtocolVersion());
+                warnOnce(packet.getClass().getSimpleName() + " does not exist in protocol " + codec.getProtocolVersion());
                 return null;
             }
             int id = codec.getPacketDefinition(packet.getClass()).getId();
@@ -224,7 +227,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
             buf = null;
             return wrapper;
         } catch (Exception e) {
-            warnOnce(packet.getClass().getSimpleName() + " не вдалося записати для версії "
+            warnOnce("Failed to encode " + packet.getClass().getSimpleName() + " for protocol "
                     + codec.getProtocolVersion() + ": " + e);
             return null;
         } finally {
@@ -256,6 +259,13 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     @Override
     public void clientItemDefinitions(Collection<ItemDefinition> definitions) {
         clientHelper.setItemDefinitions(itemRegistry(definitions));
+    }
+
+    @Override
+    public void sanitizeEntityData(EntityDataMap metadata) {
+        if (entityDataSanitizer != null) {
+            entityDataSanitizer.sanitize(metadata);
+        }
     }
 
     private static DefinitionRegistry<ItemDefinition> itemRegistry(Collection<ItemDefinition> definitions) {
