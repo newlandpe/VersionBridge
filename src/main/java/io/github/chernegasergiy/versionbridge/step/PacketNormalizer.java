@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.cloudburstmc.math.vector.Vector3f;
+import org.cloudburstmc.math.vector.Vector3i;
 import org.cloudburstmc.protocol.bedrock.data.CodeBuilderCodeStatus;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ContainerSlotType;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ContainerType;
@@ -41,6 +42,7 @@ import org.cloudburstmc.protocol.bedrock.packet.ItemStackRequestPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ItemStackResponsePacket;
 import org.cloudburstmc.protocol.bedrock.packet.MobArmorEquipmentPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ModalFormResponsePacket;
+import org.cloudburstmc.protocol.bedrock.packet.PlayerActionPacket;
 import org.cloudburstmc.protocol.bedrock.packet.PlayerAuthInputPacket;
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket;
 import java.util.Optional;
@@ -131,6 +133,10 @@ public final class PacketNormalizer implements ProtocolStep {
         } else if (packet instanceof CodeBuilderSourcePacket code) {
             if (code.getCodeStatus() == null) {
                 code.setCodeStatus(CodeBuilderCodeStatus.NONE);
+            }
+        } else if (packet instanceof PlayerActionPacket action) {
+            if (action.getResultPosition() == null) {
+                action.setResultPosition(action.getBlockPosition() != null ? action.getBlockPosition() : Vector3i.ZERO);
             }
         }
         out.accept(packet);

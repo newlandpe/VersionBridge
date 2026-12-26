@@ -65,22 +65,24 @@ public final class BlockRemapStep implements ProtocolStep {
                 if (!chunk.isCachingEnabled()) {
                     int dim = chunk.getDimension() >= 0 ? chunk.getDimension() : dimension;
                     boolean legacySigns = context.clientProtocol() < 589;
+                    boolean downgradeV9 = context.clientProtocol() < 486;
                     if (chunk.getSubChunksLength() > 0) {
                         ByteBuf old = chunk.getData();
-                        chunk.setData(ChunkRewriter.rewriteChunk(old, chunk.getSubChunksLength(), dim, mapping, biomeIds, legacySigns));
+                        chunk.setData(ChunkRewriter.rewriteChunk(old, chunk.getSubChunksLength(), dim, mapping, biomeIds, legacySigns, downgradeV9));
                         old.release();
                     } else if (chunk.getSubChunksLength() < 0 && (biomeIds != null || legacySigns)) {
                         ByteBuf old = chunk.getData();
-                        chunk.setData(ChunkRewriter.rewriteChunk(old, 0, dim, mapping, biomeIds, legacySigns));
+                        chunk.setData(ChunkRewriter.rewriteChunk(old, 0, dim, mapping, biomeIds, legacySigns, downgradeV9));
                         old.release();
                     }
                 }
             } else if (packet instanceof SubChunkPacket sub && !sub.isCacheEnabled()) {
                 boolean legacySigns = context.clientProtocol() < 589;
+                boolean downgradeV9 = context.clientProtocol() < 486;
                 for (SubChunkData data : sub.getSubChunks()) {
                     ByteBuf old = data.getData();
                     if (old != null && old.isReadable()) {
-                        data.setData(ChunkRewriter.rewriteSubChunk(old, mapping, legacySigns));
+                        data.setData(ChunkRewriter.rewriteSubChunk(old, mapping, legacySigns, downgradeV9));
                         old.release();
                     }
                 }

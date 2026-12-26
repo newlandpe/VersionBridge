@@ -24,7 +24,7 @@ public final class VersionBridgePlugin extends Plugin {
         getProxy().getEventManager().subscribe(ServerConnectedEvent.class, this::onConnected);
         // Pre-create this EventManager entry; proxy commands arrive on network threads.
         getProxy().getEventManager().subscribe(DispatchCommandEvent.class, this::onDispatchCommand);
-        getLogger().info("VersionBridge: clients 1.19.0-1.26.60 -> servers 1.26.70");
+        getLogger().info("VersionBridge: clients 1.18.0-1.26.60 -> servers 1.26.70");
     }
 
     private void onDispatchCommand(DispatchCommandEvent event) {

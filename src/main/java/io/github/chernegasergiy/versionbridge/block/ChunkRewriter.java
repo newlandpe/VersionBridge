@@ -26,13 +26,19 @@ public final class ChunkRewriter {
 
     public static ByteBuf rewriteChunk(ByteBuf data, int subChunks, int dimension,
                                        BlockMapping mapping, KnownBiomeIds biomes, boolean legacySigns) {
+        return rewriteChunk(data, subChunks, dimension, mapping, biomes, legacySigns, false);
+    }
+
+    public static ByteBuf rewriteChunk(ByteBuf data, int subChunks, int dimension,
+                                       BlockMapping mapping, KnownBiomeIds biomes,
+                                       boolean legacySigns, boolean downgradeV9) {
         ByteBuf in = data.duplicate();
         ByteBuf out = data.alloc().buffer(data.readableBytes() + 64);
         boolean done = false;
         try {
             if (subChunks > 0 && mapping != null) {
                 for (int i = 0; i < subChunks; i++) {
-                    subChunk(in, out, mapping);
+                    subChunk(in, out, mapping, downgradeV9);
                 }
             }
             if (biomes != null && in.isReadable()) {
@@ -50,11 +56,16 @@ public final class ChunkRewriter {
     }
 
     public static ByteBuf rewriteSubChunk(ByteBuf data, BlockMapping mapping, boolean legacySigns) {
+        return rewriteSubChunk(data, mapping, legacySigns, false);
+    }
+
+    public static ByteBuf rewriteSubChunk(ByteBuf data, BlockMapping mapping,
+                                          boolean legacySigns, boolean downgradeV9) {
         ByteBuf in = data.duplicate();
         ByteBuf out = data.alloc().buffer(data.readableBytes() + 64);
         boolean done = false;
         try {
-            subChunk(in, out, mapping);
+            subChunk(in, out, mapping, downgradeV9);
             if (legacySigns && in.isReadable()) {
                 rewriteBlockEntities(in, out, in.readerIndex(), out.writerIndex());
             }
@@ -159,15 +170,20 @@ public final class ChunkRewriter {
         out.writerIndex(outMark);
     }
 
-    private static void subChunk(ByteBuf in, ByteBuf out, BlockMapping mapping) {
+    private static void subChunk(ByteBuf in, ByteBuf out, BlockMapping mapping, boolean downgradeV9) {
         int version = in.readUnsignedByte();
-        out.writeByte(version);
         int storages = 1;
         if (version == 8 || version == 9) {
+            out.writeByte(version == 9 && downgradeV9 ? 8 : version);
             storages = in.readUnsignedByte();
             out.writeByte(storages);
-            if (version == 9) out.writeByte(in.readByte());
-        } else if (version != 1) {
+            if (version == 9) {
+                byte yIndex = in.readByte();
+                if (!downgradeV9) out.writeByte(yIndex);
+            }
+        } else if (version == 1) {
+            out.writeByte(version);
+        } else {
             throw new IllegalStateException("Unknown subchunk version " + version);
         }
         for (int i = 0; i < storages; i++) {

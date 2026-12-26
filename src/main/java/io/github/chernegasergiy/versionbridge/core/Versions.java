@@ -20,6 +20,9 @@ public final class Versions {
 
     public static StepRegistry defaults() {
         StepRegistry registry = new StepRegistry();
+        registry.register(475, 486, CodecOnlyStep::new);
+        registry.register(486, 503, CodecOnlyStep::new);
+        registry.register(503, 527, CodecOnlyStep::new);
         registry.register(527, 534, V527ToV534::new);
         // 1.19.10 … 1.21.50
         int[] to766 = {534, 544, 545, 554, 557, 560, 567, 568, 575, 582,

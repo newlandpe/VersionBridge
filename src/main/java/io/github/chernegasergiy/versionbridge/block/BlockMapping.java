@@ -10,6 +10,7 @@ import java.util.zip.GZIPInputStream;
 /** Mapping from "server block hash -> client ID" and back. */
 public final class BlockMapping {
     private static final int[] TABLES = {
+            475, 486, 503,
             527, 534, 544, 554, 557, 560, 567, 575, 582, 589, 594, 618, 622, 630, 649, 662, 671,
             685, 712, 729, 748, 766, 776, 786, 800, 818, 819, 844, 859, 898,
             924, 944, 975, 1001, 2168, 2193, 2225
