@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import org.cloudburstmc.nbt.NbtMap;
 import org.cloudburstmc.nbt.NbtType;
+import org.cloudburstmc.protocol.bedrock.data.ParticleType;
 import org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
@@ -25,9 +26,11 @@ import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataMap;
 import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
+import org.cloudburstmc.protocol.bedrock.data.entity.EntityEventType;
 import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemGroup;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.cloudburstmc.protocol.bedrock.data.skin.SerializedSkin;
 import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.ContainerMixData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.MaterialReducer;
 import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.PotionMixData;
@@ -68,6 +71,7 @@ public final class ContentRemapStep implements ProtocolStep {
     private final java.util.Map<String, ItemDefinition> serverItems = new java.util.HashMap<>();
     private final java.util.Map<Integer, ItemDefinition> serverItemsById = new java.util.HashMap<>();
     private final java.util.Map<String, ItemDefinition> clientItems = new java.util.HashMap<>();
+    private final java.util.Map<Integer, ItemDefinition> clientItemsById = new java.util.HashMap<>();
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
@@ -94,6 +98,7 @@ public final class ContentRemapStep implements ProtocolStep {
             serverItems.clear();
             serverItemsById.clear();
             clientItems.clear();
+            clientItemsById.clear();
             if (start.getItemDefinitions() != null && !start.getItemDefinitions().isEmpty()) {
                 installServerItems(start.getItemDefinitions(), context);
                 List<ItemDefinition> target = mapItemDefinitions(start.getItemDefinitions());
@@ -166,6 +171,23 @@ public final class ContentRemapStep implements ProtocolStep {
             if (hiddenEntities.contains(motion.getRuntimeEntityId())) return;
         } else if (packet instanceof EntityEventPacket event) {
             if (hiddenEntities.contains(event.getRuntimeEntityId())) return;
+            if (event.getType() == EntityEventType.EATING_ITEM) {
+                int itemId = event.getData() >> 16;
+                int meta = event.getData() & 0xFFFF;
+                Integer mapped = remapItemIdToClient(itemId);
+                if (mapped == null) return;
+                event.setData((mapped << 16) | meta);
+            }
+        } else if (packet instanceof LevelEventPacket event && event.getType() == ParticleType.ICON_CRACK) {
+            int itemId = event.getData() >> 16;
+            int meta = event.getData() & 0xFFFF;
+            Integer mapped = remapItemIdToClient(itemId);
+            if (mapped == null) return;
+            event.setData((mapped << 16) | meta);
+        } else if (packet instanceof PlayerListPacket list) {
+            normalizePlayerListSkins(list);
+        } else if (packet instanceof PlayerSkinPacket skinPacket) {
+            normalizePlayerSkin(skinPacket);
         } else if (packet instanceof SetEntityDataPacket data) {
             if (hiddenEntities.contains(data.getRuntimeEntityId())) return;
             remapMetadata(data.getMetadata(), data.getRuntimeEntityId(), context);
@@ -175,7 +197,52 @@ public final class ContentRemapStep implements ProtocolStep {
 
     @Override
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
+        if (packet instanceof EntityEventPacket event && event.getType() == EntityEventType.EATING_ITEM) {
+            int itemId = event.getData() >> 16;
+            int meta = event.getData() & 0xFFFF;
+            Integer mapped = remapItemIdToServer(itemId);
+            if (mapped != null) {
+                event.setData((mapped << 16) | meta);
+            }
+        }
         out.accept(packet);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void normalizePlayerListSkins(PlayerListPacket list) {
+        for (PlayerListPacket.Entry entry : list.getEntries()) {
+            SerializedSkin skin = entry.getSkin();
+            if (skin == null) continue;
+            if (skin.isTrusted()) {
+                entry.setTrustedSkin(true);
+            }
+            SerializedSkin normalized = normalizeSkin(skin);
+            if (normalized != skin) {
+                entry.setSkin(normalized);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void normalizePlayerSkin(PlayerSkinPacket packet) {
+        SerializedSkin skin = packet.getSkin();
+        if (skin == null) return;
+        if (skin.isTrusted()) {
+            packet.setTrustedSkin(true);
+        }
+        SerializedSkin normalized = normalizeSkin(skin);
+        if (normalized != skin) {
+            packet.setSkin(normalized);
+        }
+    }
+
+    private static SerializedSkin normalizeSkin(SerializedSkin skin) {
+        String engineVer = skin.getGeometryDataEngineVersion();
+        if (engineVer != null && !engineVer.isEmpty()
+                && !engineVer.equals("1.16.0") && !engineVer.equals("0.0.0")) {
+            return skin.toBuilder().geometryDataEngineVersion("1.16.0").build();
+        }
+        return skin;
     }
 
     private ItemDescriptorWithCount remapIngredientForWrite(ItemDescriptorWithCount ingredient) {
@@ -274,6 +341,13 @@ public final class ContentRemapStep implements ProtocolStep {
         if (items != null && !items.contains(serverDef.getIdentifier())) return null;
         ItemDefinition clientDef = clientItems.get(serverDef.getIdentifier());
         return clientDef == null ? null : clientDef.getRuntimeId();
+    }
+
+    private Integer remapItemIdToServer(int clientRuntimeId) {
+        ItemDefinition clientDef = clientItemsById.get(clientRuntimeId);
+        if (clientDef == null || clientDef.getIdentifier() == null) return null;
+        ItemDefinition serverDef = serverItems.get(clientDef.getIdentifier());
+        return serverDef == null ? null : serverDef.getRuntimeId();
     }
 
     private void filterTradeOffers(UpdateTradePacket trade) {
@@ -548,6 +622,7 @@ public final class ContentRemapStep implements ProtocolStep {
             ItemDefinition mapped = new SimpleItemDefinition(identifier, id, definition.getVersion(),
                     definition.isComponentBased(), definition.getComponentData());
             clientItems.put(identifier, mapped);
+            clientItemsById.put(mapped.getRuntimeId(), mapped);
             target.add(mapped);
         }
         return target;

@@ -82,6 +82,7 @@ public class SelfTest {
         chunkLegacySignRemap();
         chunkDowngradeV9ToV8();
         rawPassthrough();
+        consumablesSoundsAndSkins();
         check(Bedrock_v671.CODEC, "unsupported path is empty", Versions.defaults().path(465, 2259).isEmpty());
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -451,6 +452,216 @@ public class SelfTest {
             }
         } finally {
             wire.release();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    static void consumablesSoundsAndSkins() {
+        List<String> warnings = new ArrayList<>();
+        final int serverPotionId = 901;
+        final int meta = 5;
+        try (var session = new TranslationSession(Bedrock_v582.CODEC, Bedrock_v2259.CODEC,
+                Versions.steps(582, 2259).orElseThrow(), warnings::add)) {
+            var start = fill(new StartGamePacket());
+            start.setBlockNetworkIdsHashed(true);
+            var startWire = encoded(start);
+            try {
+                session.clientbound(startWire, ByteBufAllocator.DEFAULT).forEach(BedrockPacketWrapper::release);
+            } finally {
+                startWire.release();
+            }
+            var items = new ItemComponentPacket();
+            items.getItems().add(new SimpleItemDefinition("minecraft:potion", serverPotionId, ItemVersion.LEGACY, false, NbtMap.EMPTY));
+            var itemsWire = encoded(items);
+            int clientPotionId = -1;
+            List<BedrockPacketWrapper> startupOut;
+            try {
+                startupOut = session.clientbound(itemsWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                itemsWire.release();
+            }
+            try {
+                var decodedStart = (StartGamePacket) decode(Bedrock_v582.CODEC, startupOut.get(0));
+                for (var def : decodedStart.getItemDefinitions()) {
+                    if ("minecraft:potion".equals(def.getIdentifier())) {
+                        clientPotionId = def.getRuntimeId();
+                        break;
+                    }
+                }
+            } finally {
+                startupOut.forEach(BedrockPacketWrapper::release);
+            }
+            check(Bedrock_v582.CODEC, "potion mapped to distinct client runtime ID",
+                    clientPotionId != -1 && clientPotionId != serverPotionId);
+
+            // 1. EntityEventPacket EATING_ITEM S->C
+            var eat = new EntityEventPacket();
+            eat.setRuntimeEntityId(1);
+            eat.setType(org.cloudburstmc.protocol.bedrock.data.entity.EntityEventType.EATING_ITEM);
+            eat.setData((serverPotionId << 16) | meta);
+            var eatWire = encoded(eat);
+            try {
+                var out = session.clientbound(eatWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "EATING_ITEM S->C emitted", out.size() == 1);
+                    var decoded = (EntityEventPacket) decode(Bedrock_v582.CODEC, out.get(0));
+                    check(Bedrock_v582.CODEC, "EATING_ITEM S->C remaps potion ID",
+                            decoded.getData() == ((clientPotionId << 16) | meta));
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                eatWire.release();
+            }
+
+            // 2. EntityEventPacket EATING_ITEM C->S
+            var eatC2S = new EntityEventPacket();
+            eatC2S.setRuntimeEntityId(1);
+            eatC2S.setType(org.cloudburstmc.protocol.bedrock.data.entity.EntityEventType.EATING_ITEM);
+            eatC2S.setData((clientPotionId << 16) | meta);
+            var eatC2SWire = encodedWith(Bedrock_v582.CODEC, eatC2S);
+            try {
+                var out = session.serverbound(eatC2SWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "EATING_ITEM C->S emitted", out.size() == 1);
+                    var decoded = (EntityEventPacket) decodeWith(Bedrock_v2259.CODEC, out.get(0), PacketRecipient.SERVER);
+                    check(Bedrock_v582.CODEC, "EATING_ITEM C->S remaps potion ID back",
+                            decoded.getData() == ((serverPotionId << 16) | meta));
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                eatC2SWire.release();
+            }
+
+            // 3. LevelEventPacket ICON_CRACK S->C
+            var crack = new LevelEventPacket();
+            crack.setType(ParticleType.ICON_CRACK);
+            crack.setPosition(Vector3f.ZERO);
+            crack.setData((serverPotionId << 16) | meta);
+            var crackWire = encoded(crack);
+            try {
+                var out = session.clientbound(crackWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "ICON_CRACK S->C emitted", out.size() == 1);
+                    var decoded = (LevelEventPacket) decode(Bedrock_v582.CODEC, out.get(0));
+                    check(Bedrock_v582.CODEC, "ICON_CRACK S->C remaps potion ID",
+                            decoded.getData() == ((clientPotionId << 16) | meta));
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                crackWire.release();
+            }
+
+            // 4. SoundEvent.BOTTLE_EMPTY falls back to BUCKET_EMPTY_WATER; CONVERT_TO_FROSTBITE drops cleanly
+            warnings.clear();
+            var bottle = new LevelSoundEventPacket();
+            bottle.setSound(SoundEvent.BOTTLE_EMPTY);
+            bottle.setPosition(Vector3f.ZERO);
+            bottle.setExtraData(-1);
+            bottle.setIdentifier(":");
+            var bottleWire = encoded(bottle);
+            try {
+                var out = session.clientbound(bottleWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "BOTTLE_EMPTY remapped cleanly", out.size() == 1);
+                    var decoded = (LevelSoundEventPacket) decode(Bedrock_v582.CODEC, out.get(0));
+                    check(Bedrock_v582.CODEC, "BOTTLE_EMPTY -> BUCKET_EMPTY_WATER",
+                            decoded.getSound() == SoundEvent.BUCKET_EMPTY_WATER);
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                bottleWire.release();
+            }
+
+            var unsupported = new LevelSoundEventPacket();
+            unsupported.setSound(SoundEvent.CONVERT_TO_FROSTBITE);
+            unsupported.setPosition(Vector3f.ZERO);
+            unsupported.setExtraData(-1);
+            unsupported.setIdentifier(":");
+            var unsupportedWire = encoded(unsupported);
+            try {
+                var out = session.clientbound(unsupportedWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "CONVERT_TO_FROSTBITE dropped cleanly", out.isEmpty());
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                unsupportedWire.release();
+            }
+            check(Bedrock_v582.CODEC, "sound sanitization emitted zero warnings", warnings.isEmpty());
+
+            // 5. PlayerListPacket skin trusted flag and geometryDataEngineVersion normalization
+            var list = new PlayerListPacket();
+            var entry = new PlayerListPacket.Entry(new UUID(1, 2));
+            entry.setAction(PlayerListPacket.Action.ADD);
+            entry.setEntityId(42);
+            entry.setName("VitalikBee11");
+            entry.setXuid("123");
+            entry.setPlatformChatId("");
+            entry.setBuildPlatform(BuildPlatform.GOOGLE);
+            entry.setColor(java.awt.Color.WHITE);
+            entry.setSkin(org.cloudburstmc.protocol.bedrock.data.skin.SerializedSkin.builder()
+                    .skinId("skin1")
+                    .playFabId("pf1")
+                    .skinResourcePatch("{\"geometry\":{\"default\":\"geometry.humanoid.custom\"}}")
+                    .skinData(org.cloudburstmc.protocol.bedrock.data.skin.ImageData.of(64, 64, new byte[64 * 64 * 4]))
+                    .capeData(org.cloudburstmc.protocol.bedrock.data.skin.ImageData.EMPTY)
+                    .geometryData("{}")
+                    .geometryDataEngineVersion("1.26.70")
+                    .animationData("")
+                    .trusted(true)
+                    .armSize("wide")
+                    .color(java.awt.Color.WHITE)
+                    .build());
+            list.getEntries().add(entry);
+            var listWire = encoded(list);
+            try {
+                var out = session.clientbound(listWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "PlayerList skin packet emitted", out.size() == 1);
+                    var decoded = (PlayerListPacket) decode(Bedrock_v582.CODEC, out.get(0));
+                    var de = decoded.getEntries().get(0);
+                    check(Bedrock_v582.CODEC, "PlayerList entry trustedSkin copied from skin",
+                            de.isTrustedSkin());
+                    check(Bedrock_v582.CODEC, "PlayerList geometryDataEngineVersion downgraded to 1.16.0",
+                            "1.16.0".equals(de.getSkin().getGeometryDataEngineVersion()));
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                listWire.release();
+            }
+        }
+    }
+
+    private static BedrockPacketWrapper encodedWith(BedrockCodec codec, BedrockPacket packet) {
+        var helper = codec.createHelper();
+        helper.setEncodingSettings(EncodingSettings.UNLIMITED);
+        var buf = ByteBufAllocator.DEFAULT.buffer();
+        try {
+            int id = codec.getPacketDefinition(packet.getClass()).getId();
+            VarInts.writeUnsignedInt(buf, id);
+            codec.tryEncode(helper, buf, packet);
+            return BedrockPacketWrapper.create(id, 0, 0, null, buf);
+        } catch (Throwable t) {
+            buf.release();
+            throw t;
+        }
+    }
+
+    private static BedrockPacket decodeWith(BedrockCodec codec, BedrockPacketWrapper wrapper, PacketRecipient recipient) {
+        var buf = wrapper.getPacketBuffer().retainedSlice();
+        try {
+            VarInts.readUnsignedInt(buf);
+            var helper = codec.createHelper();
+            helper.setEncodingSettings(EncodingSettings.UNLIMITED);
+            return codec.tryDecode(helper, buf, wrapper.getPacketId(), recipient);
+        } finally {
+            buf.release();
         }
     }
 

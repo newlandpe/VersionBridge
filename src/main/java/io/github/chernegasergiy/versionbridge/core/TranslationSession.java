@@ -53,6 +53,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private final BedrockCodecHelper serverWriteHelper;
     private final EntityDataSanitizer entityDataSanitizer;
     private final CommandParamSanitizer commandParamSanitizer;
+    private final CodecEventSanitizer codecEventSanitizer;
     private final BitSet passthroughClientbound = new BitSet();
     private final BitSet passthroughServerbound = new BitSet();
     private boolean passthroughReady;
@@ -84,6 +85,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         this.serverReadHelper = newHelper(serverCodec);
         this.entityDataSanitizer = EntityDataSanitizer.forHelper(rawClientHelper);
         this.commandParamSanitizer = CommandParamSanitizer.forCodec(clientCodec);
+        this.codecEventSanitizer = CodecEventSanitizer.forCodec(clientCodec);
         this.clientWriteHelper = TranslatingCodecHelper.wrap(
                 rawClientHelper,
                 item -> itemToClient.apply(item),
@@ -342,6 +344,9 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
             }
             if (toClient && packet instanceof AvailableCommandsPacket commands && commandParamSanitizer != null) {
                 commandParamSanitizer.sanitize(commands);
+            }
+            if (toClient && codecEventSanitizer != null && !codecEventSanitizer.sanitizeClientbound(packet)) {
+                return null;
             }
             int id = codec.getPacketDefinition(packet.getClass()).getId();
             BedrockCodecHelper helper = toClient ? clientWriteHelper : serverWriteHelper;
