@@ -9,6 +9,7 @@ import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.data.AuthoritativeMovementMode;
 import org.cloudburstmc.protocol.bedrock.data.ClientPlayMode;
 import org.cloudburstmc.protocol.bedrock.data.InputInteractionModel;
+import org.cloudburstmc.protocol.bedrock.packet.AdventureSettingsPacket;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ChatPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ItemComponentPacket;
@@ -57,7 +58,10 @@ public final class V2225ToV2259 implements ProtocolStep {
 
     @Override
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
-        if (packet instanceof RequestNetworkSettingsPacket request) {
+        if (packet instanceof AdventureSettingsPacket && context.clientProtocol() < 582) {
+            // Legacy clients may echo this clientbound settings packet; modern servers reject it as unknown.
+            return;
+        } else if (packet instanceof RequestNetworkSettingsPacket request) {
             request.setProtocolVersion(context.serverProtocol());
         } else if (packet instanceof LoginPacket login) {
             login.setProtocolVersion(context.serverProtocol());
