@@ -24,6 +24,7 @@ import org.cloudburstmc.protocol.bedrock.codec.v776.Bedrock_v776;
 import org.cloudburstmc.protocol.bedrock.codec.v800.Bedrock_v800;
 import org.cloudburstmc.protocol.bedrock.data.*;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
+import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemVersion;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.*;
@@ -472,8 +473,12 @@ public class SelfTest {
             }
             var items = new ItemComponentPacket();
             items.getItems().add(new SimpleItemDefinition("minecraft:potion", serverPotionId, ItemVersion.LEGACY, false, NbtMap.EMPTY));
+            items.getItems().add(new SimpleItemDefinition("minecraft:paper", 902, ItemVersion.LEGACY, false, NbtMap.EMPTY));
+            items.getItems().add(new SimpleItemDefinition("minecraft:apple", 903, ItemVersion.LEGACY, false, NbtMap.EMPTY));
+            items.getItems().add(new SimpleItemDefinition("minecraft:mace", 904, ItemVersion.LEGACY, false, NbtMap.EMPTY));
             var itemsWire = encoded(items);
             int clientPotionId = -1;
+            List<org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition> clientItemDefs;
             List<BedrockPacketWrapper> startupOut;
             try {
                 startupOut = session.clientbound(itemsWire, ByteBufAllocator.DEFAULT);
@@ -482,7 +487,8 @@ public class SelfTest {
             }
             try {
                 var decodedStart = (StartGamePacket) decode(Bedrock_v582.CODEC, startupOut.get(0));
-                for (var def : decodedStart.getItemDefinitions()) {
+                clientItemDefs = new ArrayList<>(decodedStart.getItemDefinitions());
+                for (var def : clientItemDefs) {
                     if ("minecraft:potion".equals(def.getIdentifier())) {
                         clientPotionId = def.getRuntimeId();
                         break;
@@ -653,6 +659,85 @@ public class SelfTest {
                 }
             } finally {
                 listWire.release();
+            }
+
+            // 6. Unknown inventory-tracked item replaced with minecraft:paper placeholder preserving netId/count
+            var maceDef = new SimpleItemDefinition("minecraft:mace", 904, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+            var appleDef = new SimpleItemDefinition("minecraft:apple", 903, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+            var invContent = new InventoryContentPacket();
+            invContent.setContainerId(1);
+            invContent.getContents().add(ItemData.builder()
+                    .definition(maceDef).damage(0).count(12).usingNetId(true).netId(7).build());
+            invContent.getContents().add(ItemData.builder()
+                    .definition(appleDef).damage(0).count(3).usingNetId(true).netId(8).build());
+            invContent.getContents().add(ItemData.AIR);
+            invContent.setContainerNameData(new org.cloudburstmc.protocol.bedrock.data.inventory.FullContainerName(
+                    org.cloudburstmc.protocol.bedrock.data.inventory.ContainerSlotType.HOTBAR, null));
+            invContent.setStorageItem(ItemData.AIR);
+            var invWire = encoded(invContent);
+            try {
+                var out = session.clientbound(invWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "InventoryContent emitted", out.size() == 1);
+                    var itemRegistryBuilder = org.cloudburstmc.protocol.common.SimpleDefinitionRegistry.<org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition>builder();
+                    for (var def : clientItemDefs) itemRegistryBuilder.add(def);
+                    var clientHelper = Bedrock_v582.CODEC.createHelper();
+                    clientHelper.setEncodingSettings(EncodingSettings.UNLIMITED);
+                    clientHelper.setItemDefinitions(itemRegistryBuilder.build());
+                    clientHelper.setBlockDefinitions(org.cloudburstmc.protocol.common.SimpleDefinitionRegistry.<org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition>builder().build());
+                    var invBuf = out.get(0).getPacketBuffer().retainedSlice();
+                    InventoryContentPacket decoded;
+                    try {
+                        VarInts.readUnsignedInt(invBuf);
+                        decoded = (InventoryContentPacket) Bedrock_v582.CODEC.tryDecode(
+                                clientHelper, invBuf, out.get(0).getPacketId(), PacketRecipient.CLIENT);
+                    } finally {
+                        invBuf.release();
+                    }
+                    var slot0 = decoded.getContents().get(0);
+                    var slot1 = decoded.getContents().get(1);
+                    var slot2 = decoded.getContents().get(2);
+                    check(Bedrock_v582.CODEC, "unknown slot becomes minecraft:paper",
+                            "minecraft:paper".equals(slot0.getDefinition().getIdentifier()));
+                    check(Bedrock_v582.CODEC, "unknown slot preserves count=12",
+                            slot0.getCount() == 12);
+                    check(Bedrock_v582.CODEC, "unknown slot preserves usingNetId and netId=7",
+                            slot0.isUsingNetId() && slot0.getNetId() == 7);
+                    check(Bedrock_v582.CODEC, "unknown slot clears blockDefinition",
+                            slot0.getBlockDefinition() == null || slot0.getBlockDefinition().getRuntimeId() == 0);
+                    check(Bedrock_v582.CODEC, "unknown slot labels original identifier",
+                            slot0.getTag() != null && "§r§7minecraft:mace".equals(
+                                    slot0.getTag().getCompound("display", NbtMap.EMPTY).getString("Name")));
+                    check(Bedrock_v582.CODEC, "known slot keeps minecraft:apple with count=3 netId=8",
+                            "minecraft:apple".equals(slot1.getDefinition().getIdentifier())
+                                    && slot1.getCount() == 3 && slot1.isUsingNetId() && slot1.getNetId() == 8);
+                    check(Bedrock_v582.CODEC, "empty slot stays AIR",
+                            slot2.getDefinition() == null || slot2.getDefinition().getRuntimeId() == 0);
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                invWire.release();
+            }
+
+            // Non-netId unknown dropped item still dropped cleanly
+            var dropped = new AddItemEntityPacket();
+            dropped.setUniqueEntityId(100);
+            dropped.setRuntimeEntityId(100);
+            dropped.setItemInHand(ItemData.builder()
+                    .definition(maceDef).damage(0).count(1).usingNetId(false).netId(0).build());
+            dropped.setPosition(Vector3f.ZERO);
+            dropped.setMotion(Vector3f.ZERO);
+            var droppedWire = encoded(dropped);
+            try {
+                var out = session.clientbound(droppedWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "unknown non-netId dropped item still dropped", out.isEmpty());
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                droppedWire.release();
             }
         }
     }

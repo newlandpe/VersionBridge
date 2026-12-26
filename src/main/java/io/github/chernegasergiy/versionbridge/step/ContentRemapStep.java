@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.nbt.NbtMapBuilder;
 import org.cloudburstmc.nbt.NbtType;
 import org.cloudburstmc.protocol.bedrock.data.ParticleType;
 import org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions;
@@ -576,7 +577,7 @@ public final class ContentRemapStep implements ProtocolStep {
         }
         String identifier = item.getDefinition().getIdentifier();
         if (items != null && !items.contains(identifier)) {
-            return ItemData.AIR;
+            return unknownSlotPlaceholder(item, identifier);
         }
         ItemDefinition targetDefinition = clientItems.get(identifier);
         if (targetDefinition != null && targetDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
@@ -586,10 +587,41 @@ public final class ContentRemapStep implements ProtocolStep {
         // 0 means "the item is not a block".
         if (mapping == null || block == null || block.getRuntimeId() == 0) return item;
         if (block instanceof TranslatedBlockDefinition translated) {
-            return translated.known() ? item : ItemData.AIR;
+            return translated.known() ? item : unknownSlotPlaceholder(item, identifier);
         }
-        if (!mapping.knows(block.getRuntimeId())) return ItemData.AIR;
+        if (!mapping.knows(block.getRuntimeId())) return unknownSlotPlaceholder(item, identifier);
         return withBlock(item, mapping::toClient);
+    }
+
+    private ItemData unknownSlotPlaceholder(ItemData item, String identifier) {
+        if (!item.isUsingNetId() || item.getNetId() == 0) {
+            return ItemData.AIR;
+        }
+        ItemDefinition paper = clientItems.get("minecraft:paper");
+        if (paper == null) {
+            return ItemData.AIR;
+        }
+        String label = (identifier != null && !identifier.isEmpty()) ? identifier : "unknown";
+        NbtMap existingTag = item.getTag();
+        NbtMap existingDisplay = existingTag != null ? existingTag.getCompound("display", NbtMap.EMPTY) : NbtMap.EMPTY;
+        String customName = existingDisplay.getString("Name", "");
+        NbtMapBuilder displayBuilder = NbtMap.builder();
+        if (!customName.isEmpty()) {
+            displayBuilder.putString("Name", customName);
+            displayBuilder.putList("Lore", NbtType.STRING, List.of("§r§8[" + label + "]"));
+        } else {
+            displayBuilder.putString("Name", "§r§7" + label);
+        }
+        NbtMap tag = NbtMap.builder().putCompound("display", displayBuilder.build()).build();
+        return ItemData.builder()
+                .definition(paper)
+                .damage(0)
+                .count(Math.max(1, item.getCount()))
+                .tag(tag)
+                .blockDefinition(null)
+                .usingNetId(true)
+                .netId(item.getNetId())
+                .build();
     }
 
     private ItemData toServer(ItemData item) {
