@@ -98,8 +98,10 @@ public final class ContentRemapStep implements ProtocolStep {
             filterBiomeDefinitions(definitions);
         } else if (packet instanceof InventoryContentPacket content) {
             content.getContents().replaceAll(this::toClient);
+            content.setStorageItem(toClient(content.getStorageItem()));
         } else if (packet instanceof InventorySlotPacket slot) {
             slot.setItem(toClient(slot.getItem()));
+            slot.setStorageItem(toClient(slot.getStorageItem()));
         } else if (packet instanceof MobEquipmentPacket equipment) {
             equipment.setItem(toClient(equipment.getItem()));
         } else if (packet instanceof MobArmorEquipmentPacket armor) {
@@ -107,6 +109,12 @@ public final class ContentRemapStep implements ProtocolStep {
             armor.setChestplate(toClient(armor.getChestplate()));
             armor.setLeggings(toClient(armor.getLeggings()));
             armor.setBoots(toClient(armor.getBoots()));
+            armor.setBody(toClient(armor.getBody()));
+        } else if (packet instanceof VirtualContainerOpenPacket container) {
+            container.getSlots().replaceAll(this::toClient);
+        } else if (packet instanceof CraftingEventPacket crafting) {
+            crafting.getInputs().replaceAll(this::toClient);
+            crafting.getOutputs().replaceAll(this::toClient);
         } else if (packet instanceof CreativeContentPacket creative) {
             // Preserve group indexes so CreativeItemData.groupId remains correct.
             creative.getGroups().replaceAll(g -> new CreativeItemGroup(
@@ -122,6 +130,7 @@ public final class ContentRemapStep implements ProtocolStep {
             dropped.setItemInHand(item);
         } else if (packet instanceof AddPlayerPacket player) {
             player.setHand(toClient(player.getHand()));
+            remapMetadata(player.getMetadata(), player.getRuntimeEntityId(), context.clientProtocol());
         } else if (packet instanceof AddEntityPacket entity) {
             if (entities != null && !entities.contains(entity.getIdentifier())) return;
             if (FALLING_BLOCK.equals(entity.getIdentifier())) {
@@ -147,8 +156,14 @@ public final class ContentRemapStep implements ProtocolStep {
                 if (use.getItemInHand() != null) use.setItemInHand(toServer(use.getItemInHand()));
                 remapActions(use.getActions());
             }
+            if (input.getItemStackRequest() != null) {
+                input.setItemStackRequest(remapItemStackRequest(input.getItemStackRequest()));
+            }
         } else if (packet instanceof ItemStackRequestPacket requests) {
             remapItemStackRequests(requests);
+        } else if (packet instanceof CraftingEventPacket crafting) {
+            crafting.getInputs().replaceAll(this::toServer);
+            crafting.getOutputs().replaceAll(this::toServer);
         } else if (packet instanceof MobEquipmentPacket equipment) {
             equipment.setItem(toServer(equipment.getItem()));
         }
@@ -156,7 +171,11 @@ public final class ContentRemapStep implements ProtocolStep {
     }
 
     private void remapItemStackRequests(ItemStackRequestPacket packet) {
-        packet.getRequests().replaceAll(request -> {
+        packet.getRequests().replaceAll(this::remapItemStackRequest);
+    }
+
+    private org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest remapItemStackRequest(
+            org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest request) {
             var actions = request.getActions().clone();
             for (int i = 0; i < actions.length; i++) {
                 var action = actions[i];
@@ -177,7 +196,6 @@ public final class ContentRemapStep implements ProtocolStep {
             }
             return new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest(
                     request.getRequestId(), actions, request.getFilterStrings(), request.getTextProcessingEventOrigin());
-        });
     }
 
     private ItemDescriptorWithCount remapIngredientToServer(ItemDescriptorWithCount ingredient) {
