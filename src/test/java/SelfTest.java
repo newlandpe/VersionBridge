@@ -74,6 +74,7 @@ public class SelfTest {
         startGameAndItemsModern();
         chatToText();
         chunkRemap();
+        chunkBiomeRemap();
         check(Bedrock_v671.CODEC, "unsupported path is empty", Versions.defaults().path(503, 2259).isEmpty());
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -156,6 +157,45 @@ public class SelfTest {
         int id = VarInts.readInt(out);
         check(Bedrock_v527.CODEC, "chunk air -> " + id, id == mapping.toClient(air) && id >= 0 && id < 9000
                 && mapping.toServer(id) == air && out.readByte() == 77 && !out.isReadable());
+        data.release();
+        out.release();
+    }
+
+    static void chunkBiomeRemap() {
+        var biomes = io.github.chernegasergiy.versionbridge.content.KnownBiomeIds.load(527);
+        check(Bedrock_v527.CODEC, "biome-ids table loaded for 527", biomes != null && biomes.contains(1) && !biomes.contains(193));
+        if (biomes == null) return;
+        var data = ByteBufAllocator.DEFAULT.buffer();
+        // Section 0: 0-bit single biome (193 = pale_garden, unknown in 1.19.0 -> plains=1)
+        data.writeByte(0);
+        VarInts.writeInt(data, 193);
+        // Section 1: 2-bit palette (256 words = 1024 bytes) with [1, 193] -> [1, 1]
+        data.writeByte((2 << 1) | 1);
+        data.writeZero((4096 + 15) / 16 * 4);
+        VarInts.writeInt(data, 2);
+        VarInts.writeInt(data, 1);
+        VarInts.writeInt(data, 193);
+        // Sections 2..23: copy previous section
+        for (int i = 2; i < 24; i++) {
+            data.writeByte(0xFF);
+        }
+        data.writeByte(77); // trailing bytes (e.g. block entities)
+        var out = ChunkRewriter.rewriteChunk(data, 0, 0, null, biomes);
+        int header0 = out.readUnsignedByte();
+        int b0 = VarInts.readInt(out);
+        int header1 = out.readUnsignedByte();
+        out.skipBytes((4096 + 15) / 16 * 4);
+        int size1 = VarInts.readInt(out);
+        int p0 = VarInts.readInt(out);
+        int p1 = VarInts.readInt(out);
+        int copies = 0;
+        for (int i = 2; i < 24; i++) {
+            if (out.readUnsignedByte() == 0xFF) copies++;
+        }
+        int trailing = out.readByte();
+        check(Bedrock_v527.CODEC, "3D chunk biomes remapped",
+                header0 == 0 && b0 == 1 && header1 == ((2 << 1) | 1) && size1 == 2
+                        && p0 == 1 && p1 == 1 && copies == 22 && trailing == 77 && !out.isReadable());
         data.release();
         out.release();
     }

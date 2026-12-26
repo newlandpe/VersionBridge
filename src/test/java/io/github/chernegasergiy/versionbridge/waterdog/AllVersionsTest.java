@@ -67,6 +67,7 @@ public class AllVersionsTest {
         try {
             itemRuntimeIds();
             startupRegistries();
+            contentAndEntityEnhancements();
         } catch (Throwable e) {
             failures++;
             System.out.println("FAIL startup registry remapping " + e);
@@ -282,16 +283,22 @@ public class AllVersionsTest {
             iOut.forEach(BedrockPacketWrapper::release);
         }
 
-        // Metadata introduced after 1.21.50 must not break older client codecs.
+        // Metadata introduced in 1.21.20 (712) must not break older client codecs.
         var metadata = new SetEntityDataPacket();
         metadata.setRuntimeEntityId(42);
         metadata.getMetadata().put(EntityDataTypes.VISIBLE_MOB_EFFECTS, 0L);
+        metadata.getMetadata().setFlag(org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag.BABY, true);
+        metadata.getMetadata().setFlag(org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag.NAMEPLATE_DEPTH_TESTED, true);
         var metadataOut = sendClient(session, metadata);
         require(metadataOut.size() == 1, "SetEntityData відкинуто: " + warnings);
         var decodedMetadata = (SetEntityDataPacket) decodeClient(clientCodec, metadataOut.get(0));
         metadataOut.forEach(BedrockPacketWrapper::release);
-        require(decodedMetadata.getMetadata().containsKey(EntityDataTypes.VISIBLE_MOB_EFFECTS) == (protocol >= 766),
+        require(decodedMetadata.getMetadata().containsKey(EntityDataTypes.VISIBLE_MOB_EFFECTS) == (protocol >= 712),
                 "VISIBLE_MOB_EFFECTS некоректно перекладено для протоколу " + protocol);
+        require(decodedMetadata.getMetadata().getFlag(org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag.BABY),
+                "EntityFlag.BABY втрачено для протоколу " + protocol);
+        require(!decodedMetadata.getMetadata().getFlag(org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag.NAMEPLATE_DEPTH_TESTED),
+                "невідомий EntityFlag.NAMEPLATE_DEPTH_TESTED залишився для протоколу " + protocol);
 
         // PlayerList
         var list = new PlayerListPacket();
@@ -411,6 +418,162 @@ public class AllVersionsTest {
         inOut.forEach(BedrockPacketWrapper::release);
 
         require(warnings.isEmpty(), "Неочікувані попередження: " + warnings);
+    }
+
+    static void contentAndEntityEnhancements() {
+        var clientCodec = ProtocolVersion.MINECRAFT_PE_1_19_0.getCodec();
+        var serverCodec = ProtocolVersion.MINECRAFT_PE_1_26_70.getCodec();
+        var warnings = new ArrayList<String>();
+        var session = new TranslationSession(clientCodec, serverCodec,
+                Versions.steps(527, 2259).orElseThrow(), warnings::add);
+
+        // Initialize registries (1.19.0 = 527)
+        var start = fill(new StartGamePacket());
+        start.setBlockNetworkIdsHashed(true);
+        sendClient(session, start).forEach(BedrockPacketWrapper::release);
+
+        var serverStone = new SimpleItemDefinition("minecraft:stone", 99, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var serverUnknown = new SimpleItemDefinition("minecraft:copper_golem_spawn_egg", 100, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var itemComponents = new ItemComponentPacket();
+        itemComponents.getItems().add(serverStone);
+        itemComponents.getItems().add(serverUnknown);
+        sendClient(session, itemComponents).forEach(BedrockPacketWrapper::release);
+
+        // PotionMixData, ContainerMixData, and MaterialReducer remapping
+        var crafting = new CraftingDataPacket();
+        crafting.getPotionMixData().add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.PotionMixData(
+                99, 0, 99, 0, 99, 0));
+        crafting.getPotionMixData().add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.PotionMixData(
+                99, 0, 100, 0, 99, 0)); // unknown reagent -> dropped
+        crafting.getContainerMixData().add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.ContainerMixData(
+                99, 99, 99));
+        crafting.getContainerMixData().add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.ContainerMixData(
+                99, 100, 99)); // unknown reagent -> dropped
+        var counts = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition>();
+        counts.put(serverStone, 2);
+        crafting.getMaterialReducers().add(new org.cloudburstmc.protocol.bedrock.data.inventory.crafting.MaterialReducer(
+                (99 << 16) | 3, counts));
+        var craftOut = sendClient(session, crafting);
+        require(craftOut.size() == 1, "CraftingData with mixes dropped");
+        var decodedCraft = (CraftingDataPacket) decodeClient(clientCodec, craftOut.get(0));
+        craftOut.forEach(BedrockPacketWrapper::release);
+        require(decodedCraft.getPotionMixData().size() == 1
+                        && decodedCraft.getPotionMixData().get(0).getInputId() == 1,
+                "PotionMixData not remapped/filtered");
+        require(decodedCraft.getContainerMixData().size() == 1
+                        && decodedCraft.getContainerMixData().get(0).getOutputId() == 1,
+                "ContainerMixData not remapped/filtered");
+        require(decodedCraft.getMaterialReducers().size() == 1
+                        && decodedCraft.getMaterialReducers().get(0).getInputId() == ((1 << 16) | 3),
+                "MaterialReducer not remapped");
+
+        // UpdateTradePacket filters offers with unknown items
+        var validOffer = NbtMap.builder()
+                .putCompound("buyA", NbtMap.builder().putString("Name", "minecraft:stone").build())
+                .putCompound("sell", NbtMap.builder().putString("Name", "minecraft:stone").build())
+                .build();
+        var invalidOffer = NbtMap.builder()
+                .putCompound("buyA", NbtMap.builder().putString("Name", "minecraft:copper_golem_spawn_egg").build())
+                .putCompound("sell", NbtMap.builder().putString("Name", "minecraft:stone").build())
+                .build();
+        var trade = new UpdateTradePacket();
+        trade.setContainerType(org.cloudburstmc.protocol.bedrock.data.inventory.ContainerType.TRADE);
+        trade.setDisplayName("Villager");
+        trade.setOffers(NbtMap.builder()
+                .putList("Recipes", org.cloudburstmc.nbt.NbtType.COMPOUND, List.of(validOffer, invalidOffer)).build());
+        var tradeOut = sendClient(session, trade);
+        require(tradeOut.size() == 1, "UpdateTradePacket dropped");
+        var decodedTrade = (UpdateTradePacket) decodeClient(clientCodec, tradeOut.get(0));
+        tradeOut.forEach(BedrockPacketWrapper::release);
+        require(decodedTrade.getOffers().getList("Recipes", org.cloudburstmc.nbt.NbtType.COMPOUND).size() == 1,
+                "UpdateTradePacket did not filter unknown item offer");
+
+        // Legacy Sign BlockEntityDataPacket conversion for < 1.20.0 (589)
+        var sign = new BlockEntityDataPacket();
+        sign.setBlockPosition(org.cloudburstmc.math.vector.Vector3i.ZERO);
+        sign.setData(NbtMap.builder()
+                .putString("id", "Sign")
+                .putCompound("FrontText", NbtMap.builder()
+                        .putString("Text", "Hello 1.19")
+                        .putInt("SignTextColor", -1)
+                        .putBoolean("IgnoreLighting", true)
+                        .build())
+                .build());
+        var signOut = sendClient(session, sign);
+        require(signOut.size() == 1, "BlockEntityDataPacket dropped");
+        var decodedSign = (BlockEntityDataPacket) decodeClient(clientCodec, signOut.get(0));
+        signOut.forEach(BedrockPacketWrapper::release);
+        require("Hello 1.19".equals(decodedSign.getData().getString("Text"))
+                        && decodedSign.getData().getInt("SignTextColor") == -1
+                        && decodedSign.getData().getBoolean("IgnoreLighting"),
+                "legacy sign FrontText not converted for 1.19.0");
+
+        // V527ToV534 copies full player abilities
+        var abilities = new UpdateAbilitiesPacket();
+        abilities.setUniqueEntityId(10);
+        abilities.setPlayerPermission(PlayerPermission.MEMBER);
+        abilities.setCommandPermission(org.cloudburstmc.protocol.bedrock.data.command.CommandPermission.ANY);
+        var layer = new AbilityLayer();
+        layer.setLayerType(AbilityLayer.Type.BASE);
+        layer.getAbilityValues().addAll(List.of(
+                Ability.BUILD, Ability.MINE, Ability.OPEN_CONTAINERS,
+                Ability.OPERATOR_COMMANDS, Ability.MAY_FLY));
+        abilities.getAbilityLayers().add(layer);
+        var abOut = sendClient(session, abilities);
+        require(abOut.size() == 1, "UpdateAbilitiesPacket dropped");
+        var decodedSettings = (AdventureSettingsPacket) decodeClient(clientCodec, abOut.get(0));
+        abOut.forEach(BedrockPacketWrapper::release);
+        require(decodedSettings.getSettings().containsAll(List.of(
+                        AdventureSetting.BUILD, AdventureSetting.MINE, AdventureSetting.OPEN_CONTAINERS,
+                        AdventureSetting.OPERATOR, AdventureSetting.MAY_FLY)),
+                "V527ToV534 missing expected AdventureSetting flags");
+
+        // Hidden entity tracking drops follow-up packets and clears on RemoveEntityPacket
+        var unknownEntity = new AddEntityPacket();
+        unknownEntity.setUniqueEntityId(500);
+        unknownEntity.setRuntimeEntityId(501);
+        unknownEntity.setIdentifier("minecraft:copper_golem");
+        unknownEntity.setPosition(Vector3f.ZERO);
+        unknownEntity.setMotion(Vector3f.ZERO);
+        unknownEntity.setRotation(Vector2f.ZERO);
+        require(sendClient(session, unknownEntity).isEmpty(), "unknown AddEntity was not dropped");
+
+        var moveAbs = new MoveEntityAbsolutePacket();
+        moveAbs.setRuntimeEntityId(501);
+        moveAbs.setPosition(Vector3f.ZERO);
+        moveAbs.setRotation(Vector3f.ZERO);
+        require(sendClient(session, moveAbs).isEmpty(), "hidden entity MoveEntityAbsolute not dropped");
+
+        var moveDelta = new MoveEntityDeltaPacket();
+        moveDelta.setRuntimeEntityId(501);
+        require(sendClient(session, moveDelta).isEmpty(), "hidden entity MoveEntityDelta not dropped");
+
+        var motion = new SetEntityMotionPacket();
+        motion.setRuntimeEntityId(501);
+        motion.setMotion(Vector3f.ZERO);
+        require(sendClient(session, motion).isEmpty(), "hidden entity SetEntityMotion not dropped");
+
+        var event = new EntityEventPacket();
+        event.setRuntimeEntityId(501);
+        event.setType(org.cloudburstmc.protocol.bedrock.data.entity.EntityEventType.HURT);
+        require(sendClient(session, event).isEmpty(), "hidden entity EntityEvent not dropped");
+
+        var data = new SetEntityDataPacket();
+        data.setRuntimeEntityId(501);
+        require(sendClient(session, data).isEmpty(), "hidden entity SetEntityData not dropped");
+
+        var remove = new RemoveEntityPacket();
+        remove.setUniqueEntityId(500);
+        require(sendClient(session, remove).isEmpty(), "hidden entity RemoveEntity not dropped");
+
+        // After removal, reusing the runtime ID must not remain suppressed.
+        var afterRemove = new SetEntityDataPacket();
+        afterRemove.setRuntimeEntityId(501);
+        var afterOut = sendClient(session, afterRemove);
+        require(afterOut.size() == 1, "runtime ID remained hidden after RemoveEntity");
+        afterOut.forEach(BedrockPacketWrapper::release);
+
+        require(warnings.isEmpty(), "Unexpected warnings: " + warnings);
     }
 
     static void checkClientRoundTrip(TranslationSession session, BedrockCodec clientCodec,
