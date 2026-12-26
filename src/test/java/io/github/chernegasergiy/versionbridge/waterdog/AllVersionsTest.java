@@ -68,6 +68,7 @@ public class AllVersionsTest {
             itemRuntimeIds();
             startupRegistries();
             contentAndEntityEnhancements();
+            codecLevelAndFallbackTests();
         } catch (Throwable e) {
             failures++;
             System.out.println("FAIL startup registry remapping " + e);
@@ -574,6 +575,120 @@ public class AllVersionsTest {
         afterOut.forEach(BedrockPacketWrapper::release);
 
         require(warnings.isEmpty(), "Unexpected warnings: " + warnings);
+    }
+
+    static void codecLevelAndFallbackTests() {
+        var clientCodec = ProtocolVersion.MINECRAFT_PE_1_19_80.getCodec();
+        var serverCodec = ProtocolVersion.MINECRAFT_PE_1_26_70.getCodec();
+        var warnings = new ArrayList<String>();
+        var session = new TranslationSession(clientCodec, serverCodec,
+                Versions.steps(582, 2259).orElseThrow(), warnings::add);
+        var start = fill(new StartGamePacket());
+        start.setBlockNetworkIdsHashed(true);
+        sendClient(session, start).forEach(BedrockPacketWrapper::release);
+        var serverStone = new SimpleItemDefinition("minecraft:stone", 99, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var items = new ItemComponentPacket();
+        items.getItems().add(serverStone);
+        sendClient(session, items).forEach(BedrockPacketWrapper::release);
+
+        var mapping = BlockMapping.forProtocol(582);
+
+        // UpdateBlockPacket remapped purely via read-time TranslatedBlockDefinition
+        var update = new UpdateBlockPacket();
+        update.setBlockPosition(org.cloudburstmc.math.vector.Vector3i.from(1, 64, 2));
+        update.setDefinition(new SimpleBlockDefinition("unknown", OAK_STAIRS_OUTER_LEFT, NbtMap.EMPTY));
+        update.setDataLayer(0);
+        var updateOut = sendClient(session, update);
+        require(updateOut.size() == 1, "UpdateBlockPacket dropped");
+        var decodedUpdate = (UpdateBlockPacket) decodeClient(clientCodec, updateOut.get(0));
+        updateOut.forEach(BedrockPacketWrapper::release);
+        require(decodedUpdate.getDefinition().getRuntimeId() == mapping.toClient(OAK_STAIRS_OUTER_LEFT),
+                "UpdateBlockPacket was not remapped by read-time block registry");
+
+        // UpdateSubChunkBlocksPacket remapped purely via read-time TranslatedBlockDefinition
+        var subUpdate = new UpdateSubChunkBlocksPacket();
+        subUpdate.setPosition(org.cloudburstmc.math.vector.Vector3i.from(0, 4, 0));
+        subUpdate.getStandardBlocks().add(new BlockChangeEntry(
+                org.cloudburstmc.math.vector.Vector3i.from(1, 64, 2),
+                new SimpleBlockDefinition("unknown", OAK_STAIRS_OUTER_LEFT, NbtMap.EMPTY),
+                0, 0, BlockChangeEntry.MessageType.NONE));
+        var subOut = sendClient(session, subUpdate);
+        require(subOut.size() == 1, "UpdateSubChunkBlocksPacket dropped");
+        var decodedSub = (UpdateSubChunkBlocksPacket) decodeClient(clientCodec, subOut.get(0));
+        subOut.forEach(BedrockPacketWrapper::release);
+        require(decodedSub.getStandardBlocks().get(0).getDefinition().getRuntimeId()
+                        == mapping.toClient(OAK_STAIRS_OUTER_LEFT),
+                "UpdateSubChunkBlocksPacket was not remapped by read-time block registry");
+
+        // MobEquipmentPacket remapped purely via TranslatingCodecHelper
+        var equip = new MobEquipmentPacket();
+        equip.setRuntimeEntityId(1);
+        equip.setItem(ItemData.builder().definition(serverStone).count(1)
+                .blockDefinition(new SimpleBlockDefinition("unknown", OAK_STAIRS_NONE, NbtMap.EMPTY)).build());
+        var equipOut = sendClient(session, equip);
+        require(equipOut.size() == 1, "MobEquipmentPacket dropped");
+        var decodedEquip = (MobEquipmentPacket) decodeClient(clientCodec, equipOut.get(0));
+        equipOut.forEach(BedrockPacketWrapper::release);
+        require(decodedEquip.getItem().getDefinition().getRuntimeId() == 1
+                        && decodedEquip.getItem().getBlockDefinition().getRuntimeId() == mapping.toClient(OAK_STAIRS_NONE),
+                "MobEquipmentPacket was not remapped by TranslatingCodecHelper");
+
+        // InventorySlotPacket remapped purely via TranslatingCodecHelper
+        var slot = new InventorySlotPacket();
+        slot.setContainerId(org.cloudburstmc.protocol.bedrock.data.inventory.ContainerId.INVENTORY);
+        slot.setSlot(0);
+        slot.setItem(ItemData.builder().definition(serverStone).count(5)
+                .blockDefinition(new SimpleBlockDefinition("unknown", OAK_STAIRS_NONE, NbtMap.EMPTY)).build());
+        var slotOut = sendClient(session, slot);
+        require(slotOut.size() == 1, "InventorySlotPacket dropped");
+        var decodedSlot = (InventorySlotPacket) decodeClient(clientCodec, slotOut.get(0));
+        slotOut.forEach(BedrockPacketWrapper::release);
+        require(decodedSlot.getItem().getDefinition().getRuntimeId() == 1
+                        && decodedSlot.getItem().getBlockDefinition().getRuntimeId() == mapping.toClient(OAK_STAIRS_NONE),
+                "InventorySlotPacket was not remapped by TranslatingCodecHelper");
+
+        require(warnings.isEmpty(), "Unexpected warnings in codec-level tests: " + warnings);
+
+        // MethodHandleNormalizer recovers from a null non-trigger field on encode instead of dropping
+        var fallbackWarnings = new ArrayList<String>();
+        var fallbackSession = new TranslationSession(clientCodec, serverCodec,
+                List.of(), fallbackWarnings::add);
+        var text = new TextPacket();
+        text.setType(null);
+        text.setSourceName(null);
+        text.setMessage(null);
+        text.setXuid(null);
+        text.setPlatformChatId(null);
+        var buf = ByteBufAllocator.DEFAULT.buffer();
+        // Send via a raw TextPacket wrapper (bypassing read's encodeHelper) using a CodecOnly step that nulls fields
+        var nullingSession = new TranslationSession(clientCodec, serverCodec,
+                List.of(new io.github.chernegasergiy.versionbridge.api.ProtocolStep() {
+                    @Override
+                    public void clientbound(BedrockPacket packet,
+                                            io.github.chernegasergiy.versionbridge.api.TranslationContext context,
+                                            java.util.function.Consumer<BedrockPacket> out) {
+                        if (packet instanceof TextPacket t) {
+                            t.setType(null);
+                            t.setSourceName(null);
+                            t.setMessage(null);
+                            t.setXuid(null);
+                            t.setPlatformChatId(null);
+                        }
+                        out.accept(packet);
+                    }
+                }), fallbackWarnings::add);
+        var validText = new TextPacket();
+        validText.setType(TextPacket.Type.RAW);
+        validText.setSourceName("");
+        validText.setMessage("hello");
+        validText.setXuid("");
+        validText.setPlatformChatId("");
+        var recovered = sendClient(nullingSession, validText);
+        buf.release();
+        require(recovered.size() == 1, "MethodHandleNormalizer failed to recover TextPacket with null fields");
+        require(fallbackWarnings.stream().anyMatch(w -> w.contains("Auto-filled null field(s) in TextPacket")),
+                "MethodHandleNormalizer did not emit auto-fill warning: " + fallbackWarnings);
+        recovered.forEach(BedrockPacketWrapper::release);
     }
 
     static void checkClientRoundTrip(TranslationSession session, BedrockCodec clientCodec,
