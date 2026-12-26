@@ -4,6 +4,7 @@ import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.block.ChunkRewriter;
+import io.github.chernegasergiy.versionbridge.content.KnownBiomeIds;
 import io.netty.buffer.ByteBuf;
 import java.util.EnumSet;
 import java.util.List;
@@ -48,23 +49,35 @@ public final class BlockRemapStep implements ProtocolStep {
     );
 
     private BlockMapping mapping;
+    private KnownBiomeIds biomeIds;
+    private int dimension;
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         if (packet instanceof StartGamePacket start) {
+            dimension = start.getDimensionId();
+            biomeIds = KnownBiomeIds.load(context.clientProtocol());
             if (start.isBlockNetworkIdsHashed()) {
                 mapping = BlockMapping.forProtocol(context.clientProtocol());
                 start.setBlockRegistryChecksum(0);
             } else {
-                context.warnOnce("Сервер без хешованих ID блоків: переклад блоків вимкнено");
+                context.warnOnce("Server does not use hashed block IDs: block translation disabled");
             }
+        } else if (packet instanceof ChangeDimensionPacket change) {
+            dimension = change.getDimension();
         } else if (mapping != null) {
             if (packet instanceof LevelChunkPacket chunk) {
-                // A negative count means request mode: only biomes are present here.
-                if (chunk.getSubChunksLength() > 0 && !chunk.isCachingEnabled()) {
-                    ByteBuf old = chunk.getData();
-                    chunk.setData(ChunkRewriter.rewrite(old, chunk.getSubChunksLength(), mapping));
-                    old.release();
+                if (!chunk.isCachingEnabled()) {
+                    int dim = chunk.getDimension() >= 0 ? chunk.getDimension() : dimension;
+                    if (chunk.getSubChunksLength() > 0) {
+                        ByteBuf old = chunk.getData();
+                        chunk.setData(ChunkRewriter.rewriteChunk(old, chunk.getSubChunksLength(), dim, mapping, biomeIds));
+                        old.release();
+                    } else if (chunk.getSubChunksLength() < 0 && biomeIds != null) {
+                        ByteBuf old = chunk.getData();
+                        chunk.setData(ChunkRewriter.rewriteChunk(old, 0, dim, mapping, biomeIds));
+                        old.release();
+                    }
                 }
             } else if (packet instanceof SubChunkPacket sub && !sub.isCacheEnabled()) {
                 for (SubChunkData data : sub.getSubChunks()) {
