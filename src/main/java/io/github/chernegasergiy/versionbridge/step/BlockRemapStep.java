@@ -39,7 +39,12 @@ public final class BlockRemapStep implements ProtocolStep {
             SoundEvent.STEP,
             SoundEvent.FALL,
             SoundEvent.LAND,
-            SoundEvent.ITEM_USE_ON
+            SoundEvent.ITEM_USE_ON,
+            SoundEvent.PLACE_IN_WATER,
+            SoundEvent.BLOCK_BAMBOO_SAPLING_PLACE,
+            SoundEvent.SCULK_PLACE,
+            SoundEvent.SCULK_SENSOR_PLACE,
+            SoundEvent.SCULK_SHRIEKER_PLACE
     );
 
     private BlockMapping mapping;
@@ -86,11 +91,12 @@ public final class BlockRemapStep implements ProtocolStep {
                         event.setData(face | (mapping.toClient(data & 0x00FFFFFF) & 0x00FFFFFF));
                     }
                 }
-            } else if (packet instanceof LevelSoundEventPacket sound
-                    && sound.getExtraData() != -1
-                    && sound.getSound() != null
-                    && BLOCK_SOUND_EVENTS.contains(sound.getSound())) {
-                sound.setExtraData(mapping.toClient(sound.getExtraData()));
+            } else if (packet instanceof LevelSoundEventPacket sound) {
+                sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
+            } else if (packet instanceof LevelSoundEvent2Packet sound) {
+                sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
+            } else if (packet instanceof LevelSoundEvent1Packet sound) {
+                sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
             }
         }
         out.accept(packet);
@@ -124,6 +130,11 @@ public final class BlockRemapStep implements ProtocolStep {
 
     private BlockDefinition toServer(BlockDefinition block) {
         return definition(mapping.toServer(block.getRuntimeId()));
+    }
+
+    private int remapSoundExtraData(SoundEvent sound, int extraData) {
+        if (extraData == -1 || sound == null || !BLOCK_SOUND_EVENTS.contains(sound)) return extraData;
+        return mapping.toClient(extraData);
     }
 
     private static BlockDefinition definition(int id) {
