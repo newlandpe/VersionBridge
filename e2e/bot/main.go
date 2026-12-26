@@ -111,6 +111,12 @@ loop:
 			if content, ok := r.packet.(*packet.InventoryContent); ok && content.WindowID == protocol.WindowIDInventory {
 				inventory = content.Content
 			}
+			if slot, ok := r.packet.(*packet.InventorySlot); ok && slot.WindowID == protocol.WindowIDInventory {
+				if len(inventory) <= int(slot.Slot) {
+					inventory = append(inventory, make([]protocol.ItemInstance, int(slot.Slot)+1-len(inventory))...)
+				}
+				inventory[slot.Slot] = slot.NewItem
+			}
 			if opened, ok := r.packet.(*packet.ContainerOpen); ok && !chestCloseSent {
 				if err := conn.WritePacket(&packet.ContainerClose{WindowID: opened.WindowID}); err != nil {
 					log.Fatalf("send chest close: %v", err)
