@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.cloudburstmc.math.vector.Vector2f;
 import org.cloudburstmc.math.vector.Vector3f;
@@ -70,7 +72,12 @@ public final class ProtocolAuditTest {
         ProtocolVersion serverVersion = ProtocolVersion.MINECRAFT_PE_1_26_70;
         BedrockCodec serverCodec = serverVersion.getDefaultCodec();
         Map<String, List<String>> issues = new LinkedHashMap<>();
+        Map<String, String> skippedSamples = new TreeMap<>();
+        Map<String, Set<Integer>> autoFilled = new TreeMap<>();
+        Set<String> onlyInServer = new TreeSet<>();
+        Set<String> onlyInClient = new TreeSet<>();
         int checkedPairs = 0;
+        int[] testedDirections = {0};
 
         for (int protocol : PROTOCOLS) {
             ProtocolVersion clientVersion = findVersion(protocol);
@@ -94,25 +101,59 @@ public final class ProtocolAuditTest {
             verifyLiveRegressions(protocol, clientCodec, serverCodec, session, issues);
 
             for (int id = 0; id < 512; id++) {
+                BedrockPacketDefinition<? extends BedrockPacket> sDef = serverCodec.getPacketDefinition(id);
+                if (sDef != null) {
+                    Class<? extends BedrockPacket> sCls = sDef.getFactory().get().getClass();
+                    if (sCls != UnknownPacket.class && clientCodec.getPacketDefinition(sCls) == null) {
+                        onlyInServer.add(sCls.getSimpleName());
+                    }
+                }
                 BedrockPacketDefinition<? extends BedrockPacket> cDef = clientCodec.getPacketDefinition(id);
                 if (cDef == null) continue;
                 BedrockPacket sample = cDef.getFactory().get();
                 Class<? extends BedrockPacket> cls = sample.getClass();
-                if (SKIP.contains(cls) || serverCodec.getPacketDefinition(cls) == null) continue;
+                if (cls == UnknownPacket.class) continue;
+                if (serverCodec.getPacketDefinition(cls) == null) {
+                    onlyInClient.add(cls.getSimpleName());
+                    continue;
+                }
+                if (SKIP.contains(cls)) continue;
                 checkedPairs++;
 
                 PacketRecipient recipient = cDef.getRecipient();
                 if (recipient == PacketRecipient.SERVER || recipient == PacketRecipient.BOTH) {
-                    auditDirection(protocol, cls, clientCodec, serverCodec, true, session, warnings, issues);
+                    auditDirection(protocol, cls, clientCodec, serverCodec, true, session, warnings, issues,
+                            skippedSamples, autoFilled, testedDirections);
                 }
                 if (recipient == PacketRecipient.CLIENT || recipient == PacketRecipient.BOTH) {
-                    auditDirection(protocol, cls, serverCodec, clientCodec, false, session, warnings, issues);
+                    auditDirection(protocol, cls, serverCodec, clientCodec, false, session, warnings, issues,
+                            skippedSamples, autoFilled, testedDirections);
                 }
             }
         }
 
+        Set<String> skipManual = new TreeSet<>();
+        for (Class<? extends BedrockPacket> cls : SKIP) {
+            if (cls != UnknownPacket.class) {
+                skipManual.add(cls.getSimpleName());
+            }
+        }
         System.out.println("ProtocolAuditTest: checked " + checkedPairs + " codec/packet pairs across "
                 + PROTOCOLS.length + " protocols");
+        System.out.println("ProtocolAuditTest: tested=" + testedDirections[0]
+                + " directions, skippedSamples=" + skippedSamples.size()
+                + " unique, autoFilled=" + autoFilled.size()
+                + " unique, onlyIn2259=" + onlyInServer.size()
+                + ", onlyInOlderClient=" + onlyInClient.size());
+        System.out.println("SKIP_MANUAL (" + skipManual.size() + "): " + String.join(", ", skipManual));
+        for (var entry : skippedSamples.entrySet()) {
+            System.out.println("SKIPPED_SAMPLE " + entry.getKey() + ": " + entry.getValue());
+        }
+        for (var entry : autoFilled.entrySet()) {
+            System.out.println("AUTO_FILLED " + entry.getKey() + ": " + entry.getValue());
+        }
+        System.out.println("ONLY_IN_2259 (" + onlyInServer.size() + "): " + String.join(", ", onlyInServer));
+        System.out.println("ONLY_IN_OLDER_CLIENT (" + onlyInClient.size() + "): " + String.join(", ", onlyInClient));
         if (!issues.isEmpty()) {
             for (var entry : issues.entrySet()) {
                 System.out.println("ISSUE " + entry.getKey() + " -> " + entry.getValue());
@@ -202,7 +243,10 @@ public final class ProtocolAuditTest {
     private static void auditDirection(int protocol, Class<? extends BedrockPacket> cls,
                                        BedrockCodec srcCodec, BedrockCodec dstCodec, boolean c2s,
                                        TranslationSession session, List<String> warnings,
-                                       Map<String, List<String>> issues) {
+                                       Map<String, List<String>> issues,
+                                       Map<String, String> skippedSamples,
+                                       Map<String, Set<Integer>> autoFilled,
+                                       int[] testedDirections) {
         String label = cls.getSimpleName() + (c2s ? " C->S" : " S->C");
         PacketRecipient srcRecipient = c2s ? PacketRecipient.SERVER : PacketRecipient.CLIENT;
         BedrockPacket packet = fill(srcCodec.getPacketDefinition(cls).getFactory().get());
@@ -212,12 +256,13 @@ public final class ProtocolAuditTest {
         BedrockPacketWrapper wire;
         try {
             wire = encodePacket(srcCodec, packet, srcRecipient);
-        } catch (Throwable ignored) {
-            // Sample couldn't be synthesized generically for source codec; skip noisy false positive.
+        } catch (Throwable e) {
+            skippedSamples.putIfAbsent(label, shortReason(e));
             return;
         } finally {
             ReferenceCountUtil.release(packet);
         }
+        testedDirections[0]++;
         int before = warnings.size();
         try {
             List<BedrockPacketWrapper> out = c2s
@@ -232,10 +277,23 @@ public final class ProtocolAuditTest {
         }
         for (int i = before; i < warnings.size(); i++) {
             String w = warnings.get(i);
+            if (w.contains("Auto-filled null field(s)")) {
+                autoFilled.computeIfAbsent(label, ignored -> new TreeSet<>()).add(protocol);
+            }
             if (w.contains("Failed to encode") || w.contains("failed to translate")) {
                 record(issues, label, protocol + ": " + w);
             }
         }
+    }
+
+    private static String shortReason(Throwable error) {
+        Throwable root = error;
+        while (root.getCause() != null) {
+            root = root.getCause();
+        }
+        String msg = root.getMessage();
+        String out = root.getClass().getSimpleName() + (msg == null || msg.isBlank() ? "" : ": " + msg);
+        return out.length() > 120 ? out.substring(0, 120) + "..." : out;
     }
 
     private static BedrockCodecHelper newHelper(BedrockCodec codec) {
