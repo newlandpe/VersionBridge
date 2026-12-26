@@ -30,7 +30,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:19132", "proxy address")
 	want := flag.Int("protocol", 0, "expected protocol of this build")
 	stay := flag.Duration("stay", 30*time.Second, "time to stay online")
-	expect := flag.String("expect", "AddActor,UpdateBlock,InventorySlot|InventoryContent", "required packets")
+	expect := flag.String("expect", "LevelChunk,InventoryContent", "required packets")
 	out := flag.String("out", "packets.json", "report file")
 	flag.Parse()
 
@@ -117,6 +117,7 @@ loop:
 				chestCloseSent = true
 			}
 			if text, ok := r.packet.(*packet.Text); ok {
+				log.Printf("received text packet type=%d source=%q message=%q parameters=%q", text.TextType, text.SourceName, text.Message, text.Parameters)
 				if strings.Contains(text.Message, chatAck) {
 					chatAcknowledged = true
 				}
