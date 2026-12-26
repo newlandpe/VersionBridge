@@ -6,6 +6,7 @@ import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.content.KnownContent;
 import io.github.chernegasergiy.versionbridge.content.KnownItems;
 import io.github.chernegasergiy.versionbridge.content.KnownEntityRuntimeIds;
+import io.github.chernegasergiy.versionbridge.content.LegacySignNbt;
 import io.github.chernegasergiy.versionbridge.core.TranslatedBlockDefinition;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -302,19 +303,10 @@ public final class ContentRemapStep implements ProtocolStep {
 
     private static void convertLegacySign(BlockEntityDataPacket packet) {
         NbtMap data = packet.getData();
-        if (data == null) return;
-        String id = data.getString("id", "");
-        if ((!"Sign".equals(id) && !"HangingSign".equals(id))
-                || !data.containsKey("FrontText", NbtType.COMPOUND)
-                || data.containsKey("Text", NbtType.STRING)) {
-            return;
+        NbtMap converted = LegacySignNbt.convert(data);
+        if (converted != data) {
+            packet.setData(converted);
         }
-        NbtMap front = data.getCompound("FrontText");
-        packet.setData(data.toBuilder()
-                .putString("Text", front.getString("Text", ""))
-                .putInt("SignTextColor", front.getInt("SignTextColor", -16777216))
-                .putBoolean("IgnoreLighting", front.getBoolean("IgnoreLighting", false))
-                .build());
     }
 
     private void filterRecipes(List<RecipeData> list, int clientProtocol) {

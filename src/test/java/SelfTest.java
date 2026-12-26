@@ -75,6 +75,7 @@ public class SelfTest {
         chatToText();
         chunkRemap();
         chunkBiomeRemap();
+        chunkLegacySignRemap();
         check(Bedrock_v671.CODEC, "unsupported path is empty", Versions.defaults().path(503, 2259).isEmpty());
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -196,6 +197,53 @@ public class SelfTest {
         check(Bedrock_v527.CODEC, "3D chunk biomes remapped",
                 header0 == 0 && b0 == 1 && header1 == ((2 << 1) | 1) && size1 == 2
                         && p0 == 1 && p1 == 1 && copies == 22 && trailing == 77 && !out.isReadable());
+        data.release();
+        out.release();
+    }
+
+    static void chunkLegacySignRemap() {
+        var data = ByteBufAllocator.DEFAULT.buffer();
+        // 24 biome sections (0-bit plains=1 + 23 copy sections) + borderBlocks=0 + 2 network NBTs
+        data.writeByte(0);
+        VarInts.writeInt(data, 1);
+        for (int i = 1; i < 24; i++) {
+            data.writeByte(0xFF);
+        }
+        data.writeByte(0); // borderBlocks
+        var sign = NbtMap.builder()
+                .putString("id", "Sign")
+                .putCompound("FrontText", NbtMap.builder()
+                        .putString("Text", "Chunk sign")
+                        .putInt("SignTextColor", -1)
+                        .putBoolean("IgnoreLighting", true)
+                        .build())
+                .build();
+        var chest = NbtMap.builder().putString("id", "Chest").build();
+        try (var writer = org.cloudburstmc.nbt.NbtUtils.createNetworkWriter(new io.netty.buffer.ByteBufOutputStream(data))) {
+            writer.writeTag(sign);
+            writer.writeTag(chest);
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        var out = ChunkRewriter.rewriteChunk(data, 0, 0, null,
+                io.github.chernegasergiy.versionbridge.content.KnownBiomeIds.load(527), true);
+        out.skipBytes(25); // 24 biome sections (section 0 = 2 bytes + 23 copy bytes)
+        int borders = out.readUnsignedByte();
+        NbtMap readSign;
+        NbtMap readChest;
+        try (var reader = org.cloudburstmc.nbt.NbtUtils.createNetworkReader(new io.netty.buffer.ByteBufInputStream(out))) {
+            readSign = (NbtMap) reader.readTag();
+            readChest = (NbtMap) reader.readTag();
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        check(Bedrock_v527.CODEC, "chunk legacy sign NBT converted",
+                borders == 0
+                        && "Chunk sign".equals(readSign.getString("Text"))
+                        && readSign.getInt("SignTextColor") == -1
+                        && readSign.getBoolean("IgnoreLighting")
+                        && "Chest".equals(readChest.getString("id"))
+                        && !out.isReadable());
         data.release();
         out.release();
     }

@@ -1,18 +1,31 @@
 package io.github.chernegasergiy.versionbridge.block;
 
 import io.github.chernegasergiy.versionbridge.content.KnownBiomeIds;
+import io.github.chernegasergiy.versionbridge.content.LegacySignNbt;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufInputStream;
+import io.netty.buffer.ByteBufOutputStream;
+import java.io.IOException;
+import org.cloudburstmc.nbt.NBTInputStream;
+import org.cloudburstmc.nbt.NBTOutputStream;
+import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.nbt.NbtUtils;
 import org.cloudburstmc.protocol.common.util.VarInts;
 
-/** Rewrites subchunk block palettes and optional 3D biome palettes; indexes and block entities are copied as is. */
+/** Rewrites subchunk block palettes, 3D biome palettes, and optional legacy sign block entities. */
 public final class ChunkRewriter {
 
     public static ByteBuf rewrite(ByteBuf data, int subChunks, BlockMapping mapping) {
-        return rewriteChunk(data, subChunks, 0, mapping, null);
+        return rewriteChunk(data, subChunks, 0, mapping, null, false);
     }
 
     public static ByteBuf rewriteChunk(ByteBuf data, int subChunks, int dimension,
                                        BlockMapping mapping, KnownBiomeIds biomes) {
+        return rewriteChunk(data, subChunks, dimension, mapping, biomes, false);
+    }
+
+    public static ByteBuf rewriteChunk(ByteBuf data, int subChunks, int dimension,
+                                       BlockMapping mapping, KnownBiomeIds biomes, boolean legacySigns) {
         ByteBuf in = data.duplicate();
         ByteBuf out = data.alloc().buffer(data.readableBytes() + 64);
         boolean done = false;
@@ -25,11 +38,72 @@ public final class ChunkRewriter {
             if (biomes != null && in.isReadable()) {
                 rewriteBiomes(in, out, dimension, biomes);
             }
+            if (legacySigns && in.isReadable()) {
+                rewriteChunkTail(in, out);
+            }
             out.writeBytes(in);
             done = true;
             return out;
         } finally {
             if (!done) out.release();
+        }
+    }
+
+    public static ByteBuf rewriteSubChunk(ByteBuf data, BlockMapping mapping, boolean legacySigns) {
+        ByteBuf in = data.duplicate();
+        ByteBuf out = data.alloc().buffer(data.readableBytes() + 64);
+        boolean done = false;
+        try {
+            subChunk(in, out, mapping);
+            if (legacySigns && in.isReadable()) {
+                rewriteBlockEntities(in, out, in.readerIndex(), out.writerIndex());
+            }
+            out.writeBytes(in);
+            done = true;
+            return out;
+        } finally {
+            if (!done) out.release();
+        }
+    }
+
+    private static void rewriteChunkTail(ByteBuf in, ByteBuf out) {
+        int inMark = in.readerIndex();
+        int outMark = out.writerIndex();
+        try {
+            int borderBlocks = in.readUnsignedByte();
+            out.writeByte(borderBlocks);
+            if (borderBlocks > 0) {
+                if (in.readableBytes() < borderBlocks) {
+                    rollback(in, out, inMark, outMark);
+                    return;
+                }
+                out.writeBytes(in, borderBlocks);
+            }
+        } catch (RuntimeException e) {
+            rollback(in, out, inMark, outMark);
+            return;
+        }
+        if (in.isReadable()) {
+            rewriteBlockEntities(in, out, inMark, outMark);
+        }
+    }
+
+    private static void rewriteBlockEntities(ByteBuf in, ByteBuf out, int inMark, int outMark) {
+        try {
+            while (in.isReadable()) {
+                Object tag;
+                try (NBTInputStream reader = NbtUtils.createNetworkReader(new ByteBufInputStream(in))) {
+                    tag = reader.readTag();
+                }
+                if (tag instanceof NbtMap nbt) {
+                    tag = LegacySignNbt.convert(nbt);
+                }
+                try (NBTOutputStream writer = NbtUtils.createNetworkWriter(new ByteBufOutputStream(out))) {
+                    writer.writeTag(tag);
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            rollback(in, out, inMark, outMark);
         }
     }
 
