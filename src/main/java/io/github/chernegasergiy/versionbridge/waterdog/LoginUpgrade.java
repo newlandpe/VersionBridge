@@ -1,6 +1,7 @@
 package io.github.chernegasergiy.versionbridge.waterdog;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.waterdog.waterdogpe.network.protocol.user.HandshakeUtils;
 import dev.waterdog.waterdogpe.network.protocol.user.LoginData;
@@ -44,6 +45,15 @@ final class LoginUpgrade implements Consumer<LoginPacket> {
         for (String key : INTS) if (!client.has(key)) client.addProperty(key, 0);
         for (String key : FLAGS) if (!client.has(key)) client.addProperty(key, false);
         for (String key : LISTS) if (!client.has(key)) client.add(key, new JsonArray());
+        JsonElement armSize = client.get("ArmSize");
+        if (armSize == null || !armSize.isJsonPrimitive() || !armSize.getAsJsonPrimitive().isString()) {
+            client.addProperty("ArmSize", "wide");
+        } else {
+            String value = armSize.getAsString();
+            if (!value.equals("wide") && !value.equals("slim")) {
+                client.addProperty("ArmSize", "wide");
+            }
+        }
         login.setClientJwt(HandshakeUtils.encodeJWT(data.getKeyPair(), client).serialize());
     }
 }
