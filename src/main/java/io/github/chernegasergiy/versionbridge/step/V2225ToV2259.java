@@ -22,6 +22,7 @@ import org.cloudburstmc.protocol.bedrock.packet.TextPacket;
 /** 1.26.60 ↔ 1.26.70 (also the entry/exit point to a 1.26.70 server for all older clients). */
 public final class V2225ToV2259 implements ProtocolStep {
     private boolean rejected;
+    private Integer lastLegacyChunkRadius;
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
@@ -30,6 +31,7 @@ public final class V2225ToV2259 implements ProtocolStep {
             return;
         }
         if (packet instanceof StartGamePacket start) {
+            lastLegacyChunkRadius = null;
             if (!start.isBlockNetworkIdsHashed()) {
                 rejected = true;
                 context.reject("This server does not support your Minecraft version: "
@@ -61,8 +63,17 @@ public final class V2225ToV2259 implements ProtocolStep {
             login.setProtocolVersion(context.serverProtocol());
             // Update authentication and fill required clientData fields for server 1.26.70.
             context.upgradeLogin(login);
-        } else if (packet instanceof RequestChunkRadiusPacket radius && radius.getMaxRadius() == 0) {
-            radius.setMaxRadius(radius.getRadius()); // field added in 1.19.80
+        } else if (packet instanceof RequestChunkRadiusPacket radius) {
+            // 1.18.0 clients can resend the same radius hundreds of times per second after
+            // receiving ChunkRadiusUpdated. Forward only changes; the backend rate-limits the echo.
+            if (context.clientProtocol() < 582) {
+                int requestedRadius = radius.getRadius();
+                if (lastLegacyChunkRadius != null && lastLegacyChunkRadius == requestedRadius) return;
+                lastLegacyChunkRadius = requestedRadius;
+            }
+            if (radius.getMaxRadius() == 0) {
+                radius.setMaxRadius(radius.getRadius()); // field added in 1.19.80
+            }
         } else if (packet instanceof PlayerAuthInputPacket input) {
             if (input.getPlayMode() == null) input.setPlayMode(ClientPlayMode.NORMAL);
             if (input.getInputInteractionModel() == null) input.setInputInteractionModel(InputInteractionModel.CROSSHAIR);
