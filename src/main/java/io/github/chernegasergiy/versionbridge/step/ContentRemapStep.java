@@ -6,6 +6,8 @@ import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.content.KnownContent;
 import io.github.chernegasergiy.versionbridge.content.KnownItems;
 import io.github.chernegasergiy.versionbridge.content.KnownEntityRuntimeIds;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -24,6 +26,9 @@ import org.cloudburstmc.protocol.bedrock.data.entity.EntityDataTypes;
 import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.CreativeItemGroup;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.ContainerMixData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.MaterialReducer;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.PotionMixData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.RecipeUnlockingRequirement;
 import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.FurnaceRecipeData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.RecipeData;
@@ -50,6 +55,8 @@ public final class ContentRemapStep implements ProtocolStep {
             new RecipeUnlockingRequirement(RecipeUnlockingRequirement.UnlockingContext.ALWAYS_UNLOCKED);
 
     private final java.util.Set<Long> fallingBlocks = new java.util.HashSet<>();
+    private final java.util.Set<Long> hiddenEntities = new java.util.HashSet<>();
+    private final java.util.Map<Long, Long> uniqueToRuntime = new java.util.HashMap<>();
     private BlockMapping mapping;
     private KnownContent items;
     private KnownContent entities;
@@ -57,12 +64,15 @@ public final class ContentRemapStep implements ProtocolStep {
     private KnownItems itemPalette;
     private KnownEntityRuntimeIds entityRuntimeIds;
     private final java.util.Map<String, ItemDefinition> serverItems = new java.util.HashMap<>();
+    private final java.util.Map<Integer, ItemDefinition> serverItemsById = new java.util.HashMap<>();
     private final java.util.Map<String, ItemDefinition> clientItems = new java.util.HashMap<>();
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         if (packet instanceof StartGamePacket start) {
             fallingBlocks.clear();
+            hiddenEntities.clear();
+            uniqueToRuntime.clear();
             mapping = start.isBlockNetworkIdsHashed() ? BlockMapping.forProtocol(context.clientProtocol()) : null;
             items = KnownContent.load("items", context.clientProtocol());
             entities = KnownContent.load("entities", context.clientProtocol());
@@ -74,6 +84,7 @@ public final class ContentRemapStep implements ProtocolStep {
                 start.getBlockProperties().removeIf(property -> !knownBlocks.contains(property.getName()));
             }
             serverItems.clear();
+            serverItemsById.clear();
             clientItems.clear();
             if (start.getItemDefinitions() != null && !start.getItemDefinitions().isEmpty()) {
                 installServerItems(start.getItemDefinitions(), context);
@@ -82,7 +93,7 @@ public final class ContentRemapStep implements ProtocolStep {
                 installClientItems(target, context);
             }
             if (items == null || entities == null) {
-                context.warnOnce("Немає списків предметів/сутностей: запустіть tools/gen_content.py і перезберіть");
+                context.warnOnce("Missing item/entity lists: run tools/gen_content.py and rebuild");
             }
         } else if (packet instanceof ItemComponentPacket components) {
             if (!components.getItems().isEmpty()) {
@@ -119,26 +130,57 @@ public final class ContentRemapStep implements ProtocolStep {
             // Preserve group indexes so CreativeItemData.groupId remains correct.
             creative.getGroups().replaceAll(g -> new CreativeItemGroup(
                     g.getCategory(), g.getName(), g.getIcon() == null ? ItemData.AIR : toClient(g.getIcon())));
-            creative.getContents().removeIf(c -> toClient(c.getItem()) == ItemData.AIR);
-            creative.getContents().replaceAll(c ->
-                    new CreativeItemData(toClient(c.getItem()), c.getNetId(), c.getGroupId()));
+            List<CreativeItemData> kept = new ArrayList<>(creative.getContents().size());
+            for (CreativeItemData entry : creative.getContents()) {
+                ItemData mapped = toClient(entry.getItem());
+                if (mapped != ItemData.AIR) {
+                    kept.add(new CreativeItemData(mapped, entry.getNetId(), entry.getGroupId()));
+                }
+            }
+            creative.getContents().clear();
+            creative.getContents().addAll(kept);
         } else if (packet instanceof CraftingDataPacket crafting) {
             remapCraftingData(crafting, context.clientProtocol());
+        } else if (packet instanceof UpdateTradePacket trade) {
+            filterTradeOffers(trade);
+        } else if (packet instanceof BlockEntityDataPacket blockEntity) {
+            if (context.clientProtocol() < 589) {
+                convertLegacySign(blockEntity);
+            }
         } else if (packet instanceof AddItemEntityPacket dropped) {
             ItemData item = toClient(dropped.getItemInHand());
             if (item == ItemData.AIR) return;
             dropped.setItemInHand(item);
         } else if (packet instanceof AddPlayerPacket player) {
             player.setHand(toClient(player.getHand()));
-            remapMetadata(player.getMetadata(), player.getRuntimeEntityId(), context.clientProtocol());
+            remapMetadata(player.getMetadata(), player.getRuntimeEntityId(), context);
         } else if (packet instanceof AddEntityPacket entity) {
-            if (entities != null && !entities.contains(entity.getIdentifier())) return;
+            uniqueToRuntime.put(entity.getUniqueEntityId(), entity.getRuntimeEntityId());
+            if (entities != null && !entities.contains(entity.getIdentifier())) {
+                hiddenEntities.add(entity.getRuntimeEntityId());
+                return;
+            }
             if (FALLING_BLOCK.equals(entity.getIdentifier())) {
                 fallingBlocks.add(entity.getRuntimeEntityId());
             }
-            remapMetadata(entity.getMetadata(), entity.getRuntimeEntityId(), context.clientProtocol());
+            remapMetadata(entity.getMetadata(), entity.getRuntimeEntityId(), context);
+        } else if (packet instanceof RemoveEntityPacket remove) {
+            Long runtimeId = uniqueToRuntime.remove(remove.getUniqueEntityId());
+            if (runtimeId != null) {
+                fallingBlocks.remove(runtimeId);
+                if (hiddenEntities.remove(runtimeId)) return;
+            }
+        } else if (packet instanceof MoveEntityAbsolutePacket move) {
+            if (hiddenEntities.contains(move.getRuntimeEntityId())) return;
+        } else if (packet instanceof MoveEntityDeltaPacket move) {
+            if (hiddenEntities.contains(move.getRuntimeEntityId())) return;
+        } else if (packet instanceof SetEntityMotionPacket motion) {
+            if (hiddenEntities.contains(motion.getRuntimeEntityId())) return;
+        } else if (packet instanceof EntityEventPacket event) {
+            if (hiddenEntities.contains(event.getRuntimeEntityId())) return;
         } else if (packet instanceof SetEntityDataPacket data) {
-            remapMetadata(data.getMetadata(), data.getRuntimeEntityId(), context.clientProtocol());
+            if (hiddenEntities.contains(data.getRuntimeEntityId())) return;
+            remapMetadata(data.getMetadata(), data.getRuntimeEntityId(), context);
         }
         out.accept(packet);
     }
@@ -217,6 +259,120 @@ public final class ContentRemapStep implements ProtocolStep {
         filterTypedRecipes(crafting.getShapedChemistryData(), clientProtocol);
         filterTypedRecipes(crafting.getSmithingTransformData(), clientProtocol);
         filterTypedRecipes(crafting.getSmithingTrimData(), clientProtocol);
+        remapPotionMixes(crafting.getPotionMixData());
+        remapContainerMixes(crafting.getContainerMixData());
+        remapMaterialReducers(crafting.getMaterialReducers());
+    }
+
+    private void remapPotionMixes(List<PotionMixData> mixes) {
+        if (mixes.isEmpty()) return;
+        List<PotionMixData> kept = new ArrayList<>(mixes.size());
+        for (PotionMixData mix : mixes) {
+            Integer input = remapItemIdToClient(mix.getInputId());
+            Integer reagent = remapItemIdToClient(mix.getReagentId());
+            Integer output = remapItemIdToClient(mix.getOutputId());
+            if (input == null || reagent == null || output == null) continue;
+            kept.add(new PotionMixData(input, mix.getInputMeta(), reagent, mix.getReagentMeta(),
+                    output, mix.getOutputMeta()));
+        }
+        mixes.clear();
+        mixes.addAll(kept);
+    }
+
+    private void remapContainerMixes(List<ContainerMixData> mixes) {
+        if (mixes.isEmpty()) return;
+        List<ContainerMixData> kept = new ArrayList<>(mixes.size());
+        for (ContainerMixData mix : mixes) {
+            Integer input = remapItemIdToClient(mix.getInputId());
+            Integer reagent = remapItemIdToClient(mix.getReagentId());
+            Integer output = remapItemIdToClient(mix.getOutputId());
+            if (input == null || reagent == null || output == null) continue;
+            kept.add(new ContainerMixData(input, reagent, output));
+        }
+        mixes.clear();
+        mixes.addAll(kept);
+    }
+
+    private void remapMaterialReducers(List<MaterialReducer> reducers) {
+        if (reducers.isEmpty()) return;
+        List<MaterialReducer> kept = new ArrayList<>(reducers.size());
+        for (MaterialReducer reducer : reducers) {
+            int rawInput = reducer.getInputId();
+            int inputItemId = rawInput >> 16;
+            int inputMeta = rawInput & 0x7FFF;
+            Integer mappedInput = remapItemIdToClient(inputItemId);
+            if (mappedInput == null) continue;
+            Object2IntMap<ItemDefinition> counts = new Object2IntOpenHashMap<>();
+            boolean valid = true;
+            for (Object2IntMap.Entry<ItemDefinition> entry : reducer.getItemCounts().object2IntEntrySet()) {
+                ItemDefinition src = entry.getKey();
+                if (src == null || src.getIdentifier() == null) {
+                    valid = false;
+                    break;
+                }
+                ItemDefinition target = clientItems.get(src.getIdentifier());
+                if (target == null) {
+                    valid = false;
+                    break;
+                }
+                counts.put(target, entry.getIntValue());
+            }
+            if (valid) {
+                kept.add(new MaterialReducer((mappedInput << 16) | inputMeta, counts));
+            }
+        }
+        reducers.clear();
+        reducers.addAll(kept);
+    }
+
+    private Integer remapItemIdToClient(int serverRuntimeId) {
+        ItemDefinition serverDef = serverItemsById.get(serverRuntimeId);
+        if (serverDef == null || serverDef.getIdentifier() == null) return null;
+        if (items != null && !items.contains(serverDef.getIdentifier())) return null;
+        ItemDefinition clientDef = clientItems.get(serverDef.getIdentifier());
+        return clientDef == null ? null : clientDef.getRuntimeId();
+    }
+
+    private void filterTradeOffers(UpdateTradePacket trade) {
+        if (items == null || trade.getOffers() == null
+                || !trade.getOffers().containsKey("Recipes", NbtType.LIST)) return;
+        List<NbtMap> recipes = trade.getOffers().getList("Recipes", NbtType.COMPOUND);
+        List<NbtMap> kept = new ArrayList<>(recipes.size());
+        for (NbtMap recipe : recipes) {
+            if (isKnownTradeItem(recipe, "buyA")
+                    && isKnownTradeItem(recipe, "buyB")
+                    && isKnownTradeItem(recipe, "sell")) {
+                kept.add(recipe);
+            }
+        }
+        if (kept.size() != recipes.size()) {
+            trade.setOffers(trade.getOffers().toBuilder()
+                    .putList("Recipes", NbtType.COMPOUND, kept).build());
+        }
+    }
+
+    private boolean isKnownTradeItem(NbtMap recipe, String key) {
+        if (!recipe.containsKey(key, NbtType.COMPOUND)) return true;
+        NbtMap item = recipe.getCompound(key);
+        String name = item.getString("Name", "");
+        return name.isEmpty() || items.contains(name);
+    }
+
+    private static void convertLegacySign(BlockEntityDataPacket packet) {
+        NbtMap data = packet.getData();
+        if (data == null) return;
+        String id = data.getString("id", "");
+        if ((!"Sign".equals(id) && !"HangingSign".equals(id))
+                || !data.containsKey("FrontText", NbtType.COMPOUND)
+                || data.containsKey("Text", NbtType.STRING)) {
+            return;
+        }
+        NbtMap front = data.getCompound("FrontText");
+        packet.setData(data.toBuilder()
+                .putString("Text", front.getString("Text", ""))
+                .putInt("SignTextColor", front.getInt("SignTextColor", -16777216))
+                .putBoolean("IgnoreLighting", front.getBoolean("IgnoreLighting", false))
+                .build());
     }
 
     private void filterRecipes(List<RecipeData> list, int clientProtocol) {
@@ -297,14 +453,11 @@ public final class ContentRemapStep implements ProtocolStep {
         }
         if (recipe instanceof FurnaceRecipeData furnace) {
             ItemData result = remapRecipeItem(furnace.getResult());
-            ItemDefinition input = serverItems.values().stream()
-                    .filter(definition -> definition.getRuntimeId() == furnace.getInputId())
-                    .findFirst().orElse(null);
-            ItemDefinition targetInput = input == null ? null : clientItems.get(input.getIdentifier());
-            if (result == null || targetInput == null) return null;
+            Integer targetInputId = remapItemIdToClient(furnace.getInputId());
+            if (result == null || targetInputId == null) return null;
             return furnace.hasData()
-                    ? FurnaceRecipeData.of(targetInput.getRuntimeId(), furnace.getInputData(), result, furnace.getTag())
-                    : FurnaceRecipeData.of(targetInput.getRuntimeId(), result, furnace.getTag());
+                    ? FurnaceRecipeData.of(targetInputId, furnace.getInputData(), result, furnace.getTag())
+                    : FurnaceRecipeData.of(targetInputId, result, furnace.getTag());
         }
         return recipe;
     }
@@ -390,11 +543,8 @@ public final class ContentRemapStep implements ProtocolStep {
                 toServer(a.getFromItem()), toServer(a.getToItem()), a.getStackNetworkId()));
     }
 
-    private void remapMetadata(EntityDataMap metadata, long entity, int clientProtocol) {
-        // Added after 1.21.50; older codec helpers throw while encoding this metadata key.
-        if (clientProtocol < 766) {
-            metadata.remove(EntityDataTypes.VISIBLE_MOB_EFFECTS);
-        }
+    private void remapMetadata(EntityDataMap metadata, long entity, TranslationContext context) {
+        context.sanitizeEntityData(metadata);
         if (mapping == null) return;
         for (var entry : metadata.entrySet()) {
             if (entry.getValue() instanceof BlockDefinition block) {
@@ -441,7 +591,10 @@ public final class ContentRemapStep implements ProtocolStep {
 
     private void installServerItems(List<ItemDefinition> definitions, TranslationContext context) {
         for (ItemDefinition definition : definitions) {
-            if (definition.getIdentifier() != null) serverItems.put(definition.getIdentifier(), definition);
+            if (definition.getIdentifier() != null) {
+                serverItems.put(definition.getIdentifier(), definition);
+                serverItemsById.put(definition.getRuntimeId(), definition);
+            }
         }
         context.serverItemDefinitions(new ArrayList<>(serverItems.values()));
     }
