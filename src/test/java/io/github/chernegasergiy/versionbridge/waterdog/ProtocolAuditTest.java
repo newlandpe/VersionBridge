@@ -252,6 +252,12 @@ public final class ProtocolAuditTest {
         BedrockPacket packet = fill(srcCodec.getPacketDefinition(cls).getFactory().get());
         if (packet instanceof org.cloudburstmc.protocol.bedrock.packet.ResourcePackClientResponsePacket resp) {
             resp.setStatus(org.cloudburstmc.protocol.bedrock.packet.ResourcePackClientResponsePacket.Status.HAVE_ALL_PACKS);
+        } else if (packet instanceof org.cloudburstmc.protocol.bedrock.packet.LevelEventGenericPacket generic) {
+            generic.setType(org.cloudburstmc.protocol.bedrock.data.LevelEvent.PARTICLE_DESTROY_BLOCK);
+            generic.setTag(NbtMap.EMPTY);
+        } else if (packet instanceof org.cloudburstmc.protocol.bedrock.packet.LevelEventPacket levelEvent) {
+            levelEvent.setType(org.cloudburstmc.protocol.bedrock.data.LevelEvent.PARTICLE_DESTROY_BLOCK);
+            levelEvent.setData(1);
         }
         BedrockPacketWrapper wire;
         try {
@@ -385,11 +391,50 @@ public final class ProtocolAuditTest {
                     else if (type == OptionalInt.class) field.set(object, OptionalInt.empty());
                     else if (type == Optional.class) field.set(object, Optional.empty());
                     else if (type == ByteBuf.class) field.set(object, ByteBufAllocator.DEFAULT.buffer(0));
+                    else if (type == byte[].class) field.set(object, new byte[0]);
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition.class)
+                        field.set(object, new SimpleBlockDefinition("unknown", 1, NbtMap.EMPTY));
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData.class)
+                        field.set(object, new org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData(
+                                org.cloudburstmc.protocol.bedrock.data.command.CommandOriginType.PLAYER,
+                                new UUID(0, 0), "", 0));
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.skin.SerializedSkin.class)
+                        field.set(object, org.cloudburstmc.protocol.bedrock.data.skin.SerializedSkin.of(
+                                "test_skin", "", "{}", org.cloudburstmc.protocol.bedrock.data.skin.ImageData.EMPTY,
+                                List.of(), org.cloudburstmc.protocol.bedrock.data.skin.ImageData.EMPTY,
+                                "", "", "", false, false, false, false, "", "", "wide",
+                                java.awt.Color.BLACK, List.of(), List.of(), false, false, ""));
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.entity.EntityLinkData.class)
+                        field.set(object, new org.cloudburstmc.protocol.bedrock.data.entity.EntityLinkData(
+                                1, 2, org.cloudburstmc.protocol.bedrock.data.entity.EntityLinkData.Type.RIDER,
+                                false, false, 0f));
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.command.CommandEnumData.class)
+                        field.set(object, new org.cloudburstmc.protocol.bedrock.data.command.CommandEnumData(
+                                "test", Map.of(), false));
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions.class)
+                        field.set(object, new org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions(Map.of()));
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.structure.StructureSettings.class)
+                        field.set(object, sampleStructureSettings());
+                    else if (type == org.cloudburstmc.protocol.bedrock.data.structure.StructureEditorData.class)
+                        field.set(object, new org.cloudburstmc.protocol.bedrock.data.structure.StructureEditorData(
+                                "test", "", "", false, false,
+                                org.cloudburstmc.protocol.bedrock.data.structure.StructureBlockType.SAVE,
+                                sampleStructureSettings(),
+                                org.cloudburstmc.protocol.bedrock.data.structure.StructureRedstoneSaveMode.SAVES_TO_MEMORY));
                 }
             }
             return object;
         } catch (ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    private static org.cloudburstmc.protocol.bedrock.data.structure.StructureSettings sampleStructureSettings() {
+        return new org.cloudburstmc.protocol.bedrock.data.structure.StructureSettings(
+                "default", false, false, false, Vector3i.ZERO, Vector3i.ZERO, 0L,
+                org.cloudburstmc.protocol.bedrock.data.structure.StructureRotation.NONE,
+                org.cloudburstmc.protocol.bedrock.data.structure.StructureMirror.NONE,
+                org.cloudburstmc.protocol.bedrock.data.structure.StructureAnimationMode.NONE,
+                0f, 100f, 0, Vector3f.ZERO);
     }
 }
