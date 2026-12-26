@@ -130,8 +130,9 @@ public class AllVersionsTest {
     static void itemRuntimeIds() {
         var clientCodec = ProtocolVersion.MINECRAFT_PE_1_19_80.getCodec();
         var serverCodec = ProtocolVersion.MINECRAFT_PE_1_26_70.getCodec();
+        var warnings = new ArrayList<String>();
         var session = new TranslationSession(clientCodec, serverCodec,
-                Versions.steps(582, 2259).orElseThrow(), ignored -> {});
+                Versions.steps(582, 2259).orElseThrow(), warnings::add);
         var start = fill(new StartGamePacket());
         start.setBlockNetworkIdsHashed(true);
         sendClient(session, start).forEach(BedrockPacketWrapper::release);
@@ -141,12 +142,16 @@ public class AllVersionsTest {
                 "minecraft:new_component_item", 100, ItemVersion.DATA_DRIVEN, true, NbtMap.EMPTY);
         var itemComponents = new ItemComponentPacket();
         itemComponents.getItems().add(serverStone);
+        var serverPlanks = new SimpleItemDefinition("minecraft:mangrove_planks", 101,
+                ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        itemComponents.getItems().add(serverPlanks);
         itemComponents.getItems().add(newerComponentItem);
         var definitions = sendClient(session, itemComponents);
         require(definitions.size() == 2, "StartGame + ItemComponent не пройшли зіставлення runtime ID");
         var decodedStart = (StartGamePacket) decodeClient(clientCodec, definitions.get(0));
-        require(decodedStart.getItemDefinitions().size() == 1
-                        && decodedStart.getItemDefinitions().get(0).getRuntimeId() == 1,
+        require(decodedStart.getItemDefinitions().size() == 2
+                        && decodedStart.getItemDefinitions().stream().anyMatch(item ->
+                        "minecraft:stone".equals(item.getIdentifier()) && item.getRuntimeId() == 1),
                 "minecraft:stone не отримав runtime ID протоколу 582");
         definitions.forEach(BedrockPacketWrapper::release);
 
@@ -175,6 +180,23 @@ public class AllVersionsTest {
         require(decodedIngredient.getItemId().getRuntimeId() == 1,
                 "інгредієнт рецепта зберіг серверний runtime ID замість клієнтського");
         recipeOut.forEach(BedrockPacketWrapper::release);
+
+        Integer clientPlankId = io.github.chernegasergiy.versionbridge.content.KnownItems.load(582)
+                .runtimeId("minecraft:mangrove_planks");
+        require(clientPlankId != null, "немає runtime ID mangrove planks для 1.19.80");
+        var clientPlanks = new SimpleItemDefinition("minecraft:mangrove_planks", clientPlankId,
+                ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var itemRequest = new ItemStackRequestPacket();
+        itemRequest.getRequests().add(new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest(
+                -9, new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ItemStackRequestAction[]{
+                        new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftResultsDeprecatedAction(
+                                new ItemData[]{ItemData.builder().definition(clientPlanks).count(1).build()}, 1)
+                }, new String[0]));
+        var requestOut = session.serverbound(
+                BedrockPacketWrapper.create(0, 0, 0, itemRequest, null), ByteBufAllocator.DEFAULT);
+        require(requestOut.size() == 1, "ItemStackRequest з crafted result відкинуто");
+        require(warnings.isEmpty(), "ItemStackRequest має попередження серіалізації: " + warnings);
+        requestOut.forEach(BedrockPacketWrapper::release);
     }
 
     static void startupRegistries() {

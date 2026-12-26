@@ -147,10 +147,47 @@ public final class ContentRemapStep implements ProtocolStep {
                 if (use.getItemInHand() != null) use.setItemInHand(toServer(use.getItemInHand()));
                 remapActions(use.getActions());
             }
+        } else if (packet instanceof ItemStackRequestPacket requests) {
+            remapItemStackRequests(requests);
         } else if (packet instanceof MobEquipmentPacket equipment) {
             equipment.setItem(toServer(equipment.getItem()));
         }
         out.accept(packet);
+    }
+
+    private void remapItemStackRequests(ItemStackRequestPacket packet) {
+        packet.getRequests().replaceAll(request -> {
+            var actions = request.getActions().clone();
+            for (int i = 0; i < actions.length; i++) {
+                var action = actions[i];
+                if (action instanceof org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftResultsDeprecatedAction results) {
+                    ItemData[] mapped = results.getResultItems().clone();
+                    for (int item = 0; item < mapped.length; item++) mapped[item] = toServer(mapped[item]);
+                    actions[i] = new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftResultsDeprecatedAction(
+                            mapped, results.getTimesCrafted());
+                } else if (action instanceof org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.AutoCraftRecipeAction craft) {
+                    List<ItemDescriptorWithCount> ingredients = new ArrayList<>(craft.getIngredients().size());
+                    for (ItemDescriptorWithCount ingredient : craft.getIngredients()) {
+                        ingredients.add(remapIngredientToServer(ingredient));
+                    }
+                    actions[i] = new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.AutoCraftRecipeAction(
+                            craft.getRecipeNetworkId(), craft.getTimesCrafted(), ingredients,
+                            craft.getNumberOfRequestedCrafts());
+                }
+            }
+            return new org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest(
+                    request.getRequestId(), actions, request.getFilterStrings(), request.getTextProcessingEventOrigin());
+        });
+    }
+
+    private ItemDescriptorWithCount remapIngredientToServer(ItemDescriptorWithCount ingredient) {
+        if (ingredient == null || !(ingredient.getDescriptor() instanceof DefaultDescriptor descriptor)) return ingredient;
+        ItemDefinition source = descriptor.getItemId();
+        if (source == null || source.getRuntimeId() == 0 || source.getIdentifier() == null) return ingredient;
+        ItemDefinition target = serverItems.get(source.getIdentifier());
+        if (target == null) return ingredient;
+        return new ItemDescriptorWithCount(
+                new DefaultDescriptor(target, descriptor.getAuxValue(), descriptor.getIdentifier()), ingredient.getCount());
     }
 
     private void remapCraftingData(CraftingDataPacket crafting, int clientProtocol) {
