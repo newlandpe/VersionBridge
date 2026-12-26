@@ -74,7 +74,7 @@ grep -q 'E2E_BREAK_RECEIVED' "$WORK/server.log" || { echo "server did not receiv
 grep -q 'E2E_CHEST_INTERACT' "$WORK/server.log" || { echo "server did not receive the chest interaction"; status=1; }
 grep -q 'E2E_CHEST_CLOSED' "$WORK/server.log" || { echo "server did not receive the chest close"; status=1; }
 # Startup noise from WaterdogPE itself, unrelated to translation.
-NOISE='STUN |UDP socket creation failed|Address resolution failed for stun|Custom build\?|Log4j|Advanced terminal|does not exist in protocol'
+NOISE='STUN |UDP socket creation failed|Address resolution failed for stun|Send failed, errno=101|Custom build\?|Log4j|Advanced terminal|does not exist in protocol'
 if grep -nE '(WARN|ERROR|FATAL)|Exception' "$WORK/proxy.log" | grep -vE "$NOISE"; then
   echo "proxy reported problems (see lines above)"; status=1
 fi

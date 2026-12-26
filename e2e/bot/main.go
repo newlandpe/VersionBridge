@@ -144,7 +144,6 @@ loop:
 						EntityRuntimeID: conn.GameData().EntityRuntimeID,
 						ActionType:      protocol.PlayerActionCreativePlayerDestroyBlock,
 						BlockPosition:   pos,
-						ResultPosition:  pos,
 						BlockFace:       1,
 					}); err != nil {
 						log.Fatalf("send block break action: %v", err)
@@ -171,7 +170,6 @@ loop:
 						HotBarSlot:       8,
 						Position:         conn.GameData().PlayerPosition,
 						ClickedPosition:  mgl32.Vec3{0.5, 0.5, 0.5},
-						ClientPrediction: 1,
 					}
 					if err := conn.WritePacket(&packet.InventoryTransaction{TransactionData: data}); err != nil {
 						log.Fatalf("send chest interaction: %v", err)

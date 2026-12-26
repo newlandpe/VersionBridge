@@ -23,7 +23,9 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 10
+      # The generated protocol assets are fetched from a shared backend during
+      # each plugin build. Keep this low enough to avoid its 503 max_conn errors.
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4

@@ -41,9 +41,20 @@ if minor and int(minor[1]) < 14:
     for file in pathlib.Path(sys.argv[1], "minecraft").glob("*.go"):
         text = file.read_text()
         new = text.replace("raknet.ErrConnectionClosed", "net.ErrClosed")
+        # go-raknet exposed ErrConnectionClosed as a function while net.ErrClosed
+        # is an error value. Keep the same semantics with errors.Is.
+        new, err_closed_calls = re.subn(r"net\.ErrClosed\((\w+)\)", r"errors.Is(\1, net.ErrClosed)", new)
         new = re.sub(r'(raknet\.\w+\{[^{}\n]*?)ErrorLog: log\.New\([^()\n]*, "", 0\),? ?', r"\1", new)
+        if err_closed_calls and '"errors"' not in new:
+            new = new.replace("import (\n", 'import (\n\t"errors"\n', 1)
+        if "raknet." not in new:
+            new = re.sub(r'^\s*"github\.com/sandertv/go-raknet"\n', "", new, flags=re.M)
+        if "io." not in new:
+            new = re.sub(r'^\s*"io"\n', "", new, flags=re.M)
+        if "ioutil." not in new:
+            new = re.sub(r'^\s*"io/ioutil"\n', "", new, flags=re.M)
         if new != text:
-            if "net.ErrClosed" in new and '"net"\n' not in new:
+            if "net.ErrClosed" in new and '"net"' not in new:
                 new = new.replace("import (\n", 'import (\n\t"net"\n', 1)
             file.write_text(new)
     print("needs go-raknet v1.14.1")
