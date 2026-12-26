@@ -5,6 +5,7 @@ Protocol 843 has no gophertunnel release, so it has no bot.
 """
 import json
 import os
+import sys
 
 TAGS = {
     475: "v1.18.2",
@@ -56,7 +57,19 @@ TAGS = {
     2259: "v1.64.1",
 }
 
-include = [{"protocol": p, "gophertunnel": t} for p, t in sorted(TAGS.items())]
+requested = os.environ.get("E2E_PROTOCOLS", "all").strip().lower()
+if requested == "all" or not requested:
+    protocols = sorted(TAGS)
+else:
+    try:
+        protocols = [int(value.strip()) for value in requested.split(",")]
+    except ValueError:
+        raise SystemExit(f"invalid E2E_PROTOCOLS value: {requested}")
+    unknown = [protocol for protocol in protocols if protocol not in TAGS]
+    if unknown:
+        raise SystemExit(f"unsupported E2E protocol(s): {unknown}")
+
+include = [{"protocol": p, "gophertunnel": TAGS[p]} for p in protocols]
 line = f"matrix={json.dumps({'include': include})}"
 with open(os.environ.get("GITHUB_OUTPUT", "/dev/stdout"), "a") as f:
     f.write(line + "\n")
