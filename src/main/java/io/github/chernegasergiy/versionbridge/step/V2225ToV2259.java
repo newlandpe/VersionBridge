@@ -23,7 +23,7 @@ import org.cloudburstmc.protocol.bedrock.packet.TextPacket;
 /** 1.26.60 ↔ 1.26.70 (also the entry/exit point to a 1.26.70 server for all older clients). */
 public final class V2225ToV2259 implements ProtocolStep {
     private boolean rejected;
-    private Integer lastLegacyChunkRadius;
+    private Integer lastRequestedChunkRadius;
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
@@ -32,7 +32,7 @@ public final class V2225ToV2259 implements ProtocolStep {
             return;
         }
         if (packet instanceof StartGamePacket start) {
-            lastLegacyChunkRadius = null;
+            lastRequestedChunkRadius = null;
             if (!start.isBlockNetworkIdsHashed()) {
                 rejected = true;
                 context.reject("This server does not support your Minecraft version: "
@@ -58,8 +58,8 @@ public final class V2225ToV2259 implements ProtocolStep {
 
     @Override
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
-        if (packet instanceof AdventureSettingsPacket && context.clientProtocol() < 582) {
-            // Legacy clients may echo this clientbound settings packet; modern servers reject it as unknown.
+        if (packet instanceof AdventureSettingsPacket) {
+            // The 1.26.70 backend rejects this clientbound settings packet if a client echoes it.
             return;
         } else if (packet instanceof RequestNetworkSettingsPacket request) {
             request.setProtocolVersion(context.serverProtocol());
@@ -68,13 +68,10 @@ public final class V2225ToV2259 implements ProtocolStep {
             // Update authentication and fill required clientData fields for server 1.26.70.
             context.upgradeLogin(login);
         } else if (packet instanceof RequestChunkRadiusPacket radius) {
-            // 1.18.0 clients can resend the same radius hundreds of times per second after
-            // receiving ChunkRadiusUpdated. Forward only changes; the backend rate-limits the echo.
-            if (context.clientProtocol() < 582) {
-                int requestedRadius = radius.getRadius();
-                if (lastLegacyChunkRadius != null && lastLegacyChunkRadius == requestedRadius) return;
-                lastLegacyChunkRadius = requestedRadius;
-            }
+            // Repeated requests for an unchanged radius are redundant and can trip backend rate limits.
+            int requestedRadius = radius.getRadius();
+            if (lastRequestedChunkRadius != null && lastRequestedChunkRadius == requestedRadius) return;
+            lastRequestedChunkRadius = requestedRadius;
             if (radius.getMaxRadius() == 0) {
                 radius.setMaxRadius(radius.getRadius()); // field added in 1.19.80
             }
