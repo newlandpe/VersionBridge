@@ -31,7 +31,21 @@ source, count = re.subn(
 )
 if count:
     path.write_text(source)
-print("patched" if count else "no exemption list in this release, left unchanged")
+    print("patched built-in resource pack exemptions")
+else:
+    source = path.read_text()
+    entries = "".join(f'\t"{u}_{v}": {{}},\n' for u, v in PACKS)
+    declaration = "var e2eExemptedPacks = map[string]struct{}{\n" + entries + "}\n\n"
+    source, inserted = re.subn(
+        r"(func \(conn \*Conn\) hasPack\(uuid string, version string, hasBehaviours bool\) bool \{\n)",
+        lambda match: declaration + match.group(1) +
+        '\tif !hasBehaviours {\n\t\tif _, ok := e2eExemptedPacks[uuid+"_"+version]; ok {\n\t\t\treturn true\n\t\t}\n\t}\n',
+        source,
+        count=1,
+    )
+    if inserted:
+        path.write_text(source)
+    print("patched built-in resource pack exemptions" if inserted else "no resource pack exemption hook in this release")
 
 # go-raknet below 1.14 cannot answer RakNet cookies, which WaterdogPE requires.
 # Port the release to 1.14.1; the caller must then require that version.
