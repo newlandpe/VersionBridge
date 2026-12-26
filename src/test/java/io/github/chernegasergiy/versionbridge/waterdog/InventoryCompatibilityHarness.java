@@ -9,6 +9,10 @@ import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.TextProcessingEventOrigin;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftLoomAction;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ItemStackRequestAction;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryContentPacket;
@@ -62,6 +66,21 @@ public final class InventoryCompatibilityHarness {
                     session.serverbound(encode(CLIENT, request), ByteBufAllocator.DEFAULT), SERVER,
                     PacketRecipient.SERVER, ItemStackRequestPacket.class, "1.19.0 item stack request to server");
             require(decodedRequest.getRequests().isEmpty(), "empty item stack request changed during translation");
+
+            ItemStackRequestPacket loomRequest = new ItemStackRequestPacket();
+            loomRequest.getRequests().add(new ItemStackRequest(
+                    1,
+                    new ItemStackRequestAction[]{new CraftLoomAction("flo", 0)},
+                    new String[0],
+                    TextProcessingEventOrigin.BLOCK_ENTITY_DATA_TEXT));
+            ItemStackRequestPacket decodedLoom = (ItemStackRequestPacket) assertTranslated(
+                    session.serverbound(encode(CLIENT, loomRequest), ByteBufAllocator.DEFAULT), SERVER,
+                    PacketRecipient.SERVER, ItemStackRequestPacket.class, "1.19.0 loom request to server");
+            require(decodedLoom.getRequests().size() == 1
+                    && decodedLoom.getRequests().get(0).getActions().length == 1
+                    && decodedLoom.getRequests().get(0).getActions()[0] instanceof CraftLoomAction loom
+                    && "flo".equals(loom.getPatternId()) && loom.getTimesCrafted() == 1,
+                    "legacy CraftLoomAction timesCrafted was not normalized to 1");
         }
         if (!warnings.isEmpty()) {
             throw new AssertionError("Unexpected bridge warnings: " + warnings);

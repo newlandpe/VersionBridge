@@ -21,6 +21,7 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ConsumeAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftCreativeAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftGrindstoneAction;
+import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftLoomAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftRecipeAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DestroyAction;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DropAction;
@@ -203,6 +204,9 @@ public final class PacketNormalizer implements ProtocolStep {
         if (action instanceof AutoCraftRecipeAction auto && auto.getNumberOfRequestedCrafts() <= 0) {
             return new AutoCraftRecipeAction(auto.getRecipeNetworkId(), auto.getTimesCrafted(),
                     auto.getIngredients(), 1);
+        }
+        if (action instanceof CraftLoomAction loom && loom.getTimesCrafted() <= 0) {
+            return new CraftLoomAction(loom.getPatternId(), 1);
         }
         return action;
     }
