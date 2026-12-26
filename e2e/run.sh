@@ -12,9 +12,8 @@ WORK="$ROOT/e2e-work/$PROTOCOL"
 rm -rf "$WORK"
 mkdir -p "$WORK/server/plugins" "$WORK/proxy/plugins"
 
-mkdir -p "$WORK/server/plugins/E2EScenario"
-cp "$ROOT/e2e/scenario/E2EScenario/Scenario.php" "$WORK/server/plugins/E2EScenario/"
-cp "$ROOT/e2e/scenario/E2EScenario/plugin.yml" "$WORK/server/plugins/E2EScenario/"
+mkdir -p "$WORK/server/plugins"
+cp "$ROOT/e2e/scenario/E2EScenario/Scenario.php" "$WORK/server/plugins/E2EScenario.php"
 cp "$PLUGIN_JAR" "$WORK/proxy/plugins/VersionBridge.jar"
 
 # WaterdogPE opens its downstream RakNet session with the client's RakNet

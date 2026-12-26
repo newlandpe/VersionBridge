@@ -118,10 +118,11 @@ loop:
 			}
 			if text, ok := r.packet.(*packet.Text); ok {
 				log.Printf("received text packet type=%d source=%q message=%q parameters=%q", text.TextType, text.SourceName, text.Message, text.Parameters)
-				if strings.Contains(text.Message, chatAck) {
+				fullText := text.Message + " " + strings.Join(text.Parameters, " ")
+				if strings.Contains(fullText, chatAck) {
 					chatAcknowledged = true
 				}
-				if strings.Contains(text.Message, scenarioReady) && !dropSent {
+				if strings.Contains(fullText, scenarioReady) && !dropSent {
 					if conn.GameData().EntityRuntimeID == 0 {
 						log.Fatal("server supplied no player runtime ID for drop test")
 					}
@@ -136,8 +137,8 @@ loop:
 					}
 					dropSent = true
 				}
-				if strings.Contains(text.Message, scenarioReady) && !breakSent {
-					pos, ok := parseBlockPosition(text.Message)
+				if strings.Contains(fullText, scenarioReady) && !breakSent {
+					pos, ok := parseBlockPosition(fullText)
 					if !ok {
 						log.Fatalf("invalid scenario block position in %q", text.Message)
 					}
@@ -154,8 +155,8 @@ loop:
 					}
 					breakSent = true
 				}
-				if strings.Contains(text.Message, scenarioReady) && !chestSent {
-					breakPos, ok := parseBlockPosition(text.Message)
+				if strings.Contains(fullText, scenarioReady) && !chestSent {
+					breakPos, ok := parseBlockPosition(fullText)
 					if !ok {
 						log.Fatalf("invalid scenario chest position in %q", text.Message)
 					}
@@ -168,9 +169,9 @@ loop:
 						// Slot 8 is empty in the scenario inventory. The zero-value
 						// HeldItem represents that empty slot, avoiding a fabricated
 						// item stack in the transaction.
-						HotBarSlot:       8,
-						Position:         conn.GameData().PlayerPosition,
-						ClickedPosition:  mgl32.Vec3{0.5, 0.5, 0.5},
+						HotBarSlot:      8,
+						Position:        conn.GameData().PlayerPosition,
+						ClickedPosition: mgl32.Vec3{0.5, 0.5, 0.5},
 					}
 					if err := conn.WritePacket(&packet.InventoryTransaction{TransactionData: data}); err != nil {
 						log.Fatalf("send chest interaction: %v", err)
@@ -180,16 +181,16 @@ loop:
 					}
 					chestSent = true
 				}
-				if strings.Contains(text.Message, dropAck) {
+				if strings.Contains(fullText, dropAck) {
 					dropAcknowledged = true
 				}
-				if strings.Contains(text.Message, breakAck) {
+				if strings.Contains(fullText, breakAck) {
 					breakAcknowledged = true
 				}
-				if strings.Contains(text.Message, chestAck) {
+				if strings.Contains(fullText, chestAck) {
 					chestAcknowledged = true
 				}
-				if strings.Contains(text.Message, chestCloseAck) {
+				if strings.Contains(fullText, chestCloseAck) {
 					chestClosed = true
 				}
 			}
