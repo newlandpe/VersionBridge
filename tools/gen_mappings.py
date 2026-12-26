@@ -189,7 +189,12 @@ def main():
         total, matched = 0, 0
         fallback = None
         data = urllib.request.urlopen(URL.format("bedrock-" + release)).read()
-        for index, (name, states, version) in enumerate(read_palette(data)):
+        # Several client states can upgrade to one server state (facing_direction 0, 1 and 2 all become
+        # "north"). The first one wins, so vertical values, meaningless for these blocks, go last.
+        entries = sorted(enumerate(read_palette(data)),
+                         key=lambda e: e[1][0].endswith(("chest", "furnace", "smoker", "stonecutter_block"))
+                         and e[1][1].get("facing_direction", ("int", 2))[1] < 2)
+        for index, (name, states, version) in entries:
             client_id = block_hash(name, states) if protocol >= FIRST_HASHED else index
             if name == "minecraft:info_update" and fallback is None:
                 fallback = client_id
