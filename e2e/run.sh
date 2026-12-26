@@ -68,6 +68,11 @@ status=0
 "$BOT" -addr "127.0.0.1:$PROXY_PORT" -protocol "$PROTOCOL" -out "$WORK/packets.json" 2>&1 | tee "$WORK/bot.log" || status=1
 
 grep -q 'SCENARIO_DONE' "$WORK/server.log" || { echo "scenario did not run"; status=1; }
+grep -q 'E2E_CHAT_RECEIVED' "$WORK/server.log" || { echo "server did not receive the chat probe"; status=1; }
+grep -q 'E2E_DROP_RECEIVED' "$WORK/server.log" || { echo "server did not receive the drop action"; status=1; }
+grep -q 'E2E_BREAK_RECEIVED' "$WORK/server.log" || { echo "server did not receive the block break action"; status=1; }
+grep -q 'E2E_CHEST_INTERACT' "$WORK/server.log" || { echo "server did not receive the chest interaction"; status=1; }
+grep -q 'E2E_CHEST_CLOSED' "$WORK/server.log" || { echo "server did not receive the chest close"; status=1; }
 # Startup noise from WaterdogPE itself, unrelated to translation.
 NOISE='STUN |UDP socket creation failed|Address resolution failed for stun|Custom build\?|Log4j|Advanced terminal|does not exist in protocol'
 if grep -nE '(WARN|ERROR|FATAL)|Exception' "$WORK/proxy.log" | grep -vE "$NOISE"; then

@@ -7,13 +7,24 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
+
+const chatProbe = "E2E_CHAT_PROBE"
+const chatAck = "E2E_CHAT_ACK"
+const scenarioReady = "E2E_READY"
+const dropAck = "E2E_DROP_ACK"
+const breakAck = "E2E_BREAK_ACK"
+const chestAck = "E2E_CHEST_ACK"
+const chestCloseAck = "E2E_CHEST_CLOSE_ACK"
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:19132", "proxy address")
@@ -53,10 +64,11 @@ func main() {
 	seen := map[string]int{}
 	timer := time.After(*stay)
 	type result struct {
-		name string
-		err  error
+		name   string
+		packet packet.Packet
+		err    error
 	}
-	ch := make(chan result)
+	ch := make(chan result, 1)
 	go func() {
 		for {
 			pk, err := conn.ReadPacket()
@@ -64,9 +76,29 @@ func main() {
 				ch <- result{err: err}
 				return
 			}
-			ch <- result{name: strings.TrimPrefix(fmt.Sprintf("%T", pk), "*packet.")}
+			ch <- result{name: strings.TrimPrefix(fmt.Sprintf("%T", pk), "*packet."), packet: pk}
 		}
 	}()
+	if err := conn.WritePacket(&packet.Text{
+		TextType:   packet.TextTypeChat,
+		SourceName: "CIBot",
+		Message:    chatProbe,
+	}); err != nil {
+		log.Fatalf("send chat probe: %v", err)
+	}
+	if err := conn.Flush(); err != nil {
+		log.Fatalf("flush chat probe: %v", err)
+	}
+
+	chatAcknowledged := false
+	dropSent := false
+	dropAcknowledged := false
+	breakSent := false
+	breakAcknowledged := false
+	chestSent := false
+	chestAcknowledged := false
+	chestCloseSent := false
+	chestClosed := false
 loop:
 	for {
 		select {
@@ -75,6 +107,93 @@ loop:
 				log.Fatalf("disconnected: %v", r.err)
 			}
 			seen[r.name]++
+			if opened, ok := r.packet.(*packet.ContainerOpen); ok && !chestCloseSent {
+				if err := conn.WritePacket(&packet.ContainerClose{WindowID: opened.WindowID}); err != nil {
+					log.Fatalf("send chest close: %v", err)
+				}
+				if err := conn.Flush(); err != nil {
+					log.Fatalf("flush chest close: %v", err)
+				}
+				chestCloseSent = true
+			}
+			if text, ok := r.packet.(*packet.Text); ok {
+				if strings.Contains(text.Message, chatAck) {
+					chatAcknowledged = true
+				}
+				if strings.Contains(text.Message, scenarioReady) && !dropSent {
+					if conn.GameData().EntityRuntimeID == 0 {
+						log.Fatal("server supplied no player runtime ID for drop test")
+					}
+					if err := conn.WritePacket(&packet.PlayerAction{
+						EntityRuntimeID: conn.GameData().EntityRuntimeID,
+						ActionType:      protocol.PlayerActionDropItem,
+					}); err != nil {
+						log.Fatalf("send drop action: %v", err)
+					}
+					if err := conn.Flush(); err != nil {
+						log.Fatalf("flush drop action: %v", err)
+					}
+					dropSent = true
+				}
+				if strings.Contains(text.Message, scenarioReady) && !breakSent {
+					pos, ok := parseBlockPosition(text.Message)
+					if !ok {
+						log.Fatalf("invalid scenario block position in %q", text.Message)
+					}
+					if err := conn.WritePacket(&packet.PlayerAction{
+						EntityRuntimeID: conn.GameData().EntityRuntimeID,
+						ActionType:      protocol.PlayerActionCreativePlayerDestroyBlock,
+						BlockPosition:   pos,
+						ResultPosition:  pos,
+						BlockFace:       1,
+					}); err != nil {
+						log.Fatalf("send block break action: %v", err)
+					}
+					if err := conn.Flush(); err != nil {
+						log.Fatalf("flush block break action: %v", err)
+					}
+					breakSent = true
+				}
+				if strings.Contains(text.Message, scenarioReady) && !chestSent {
+					breakPos, ok := parseBlockPosition(text.Message)
+					if !ok {
+						log.Fatalf("invalid scenario chest position in %q", text.Message)
+					}
+					chestPos := breakPos
+					chestPos[0] += 2
+					data := &protocol.UseItemTransactionData{
+						ActionType:    0, // UseItemActionClickBlock.
+						BlockPosition: chestPos,
+						BlockFace:     1,
+						// Slot 8 is empty in the scenario inventory. The zero-value
+						// HeldItem represents that empty slot, avoiding a fabricated
+						// item stack in the transaction.
+						HotBarSlot:       8,
+						Position:         conn.GameData().PlayerPosition,
+						ClickedPosition:  mgl32.Vec3{0.5, 0.5, 0.5},
+						ClientPrediction: 1,
+					}
+					if err := conn.WritePacket(&packet.InventoryTransaction{TransactionData: data}); err != nil {
+						log.Fatalf("send chest interaction: %v", err)
+					}
+					if err := conn.Flush(); err != nil {
+						log.Fatalf("flush chest interaction: %v", err)
+					}
+					chestSent = true
+				}
+				if strings.Contains(text.Message, dropAck) {
+					dropAcknowledged = true
+				}
+				if strings.Contains(text.Message, breakAck) {
+					breakAcknowledged = true
+				}
+				if strings.Contains(text.Message, chestAck) {
+					chestAcknowledged = true
+				}
+				if strings.Contains(text.Message, chestCloseAck) {
+					chestClosed = true
+				}
+			}
 		case <-timer:
 			break loop
 		}
@@ -98,5 +217,34 @@ loop:
 	if len(missing) > 0 {
 		log.Fatalf("packets never received: %v", missing)
 	}
+	if !chatAcknowledged {
+		log.Fatalf("server did not acknowledge chat probe %q", chatProbe)
+	}
+	if !dropSent || !dropAcknowledged {
+		log.Fatalf("drop action was not confirmed by the server (sent=%t, acknowledged=%t)", dropSent, dropAcknowledged)
+	}
+	if !breakSent || !breakAcknowledged {
+		log.Fatalf("block break was not confirmed by the server (sent=%t, acknowledged=%t)", breakSent, breakAcknowledged)
+	}
+	if !chestSent || !chestAcknowledged || seen["ContainerOpen"] == 0 || !chestCloseSent || !chestClosed {
+		log.Fatalf("chest interaction did not complete (sent=%t, serverAck=%t, openPackets=%d, closeSent=%t, closeAck=%t)",
+			chestSent, chestAcknowledged, seen["ContainerOpen"], chestCloseSent, chestClosed)
+	}
 	log.Printf("OK: protocol %d, %d packet types", protocol.CurrentProtocol, len(seen))
+}
+
+func parseBlockPosition(message string) (protocol.BlockPos, bool) {
+	fields := strings.Fields(message)
+	if len(fields) != 4 || fields[0] != scenarioReady {
+		return protocol.BlockPos{}, false
+	}
+	var pos protocol.BlockPos
+	for i := range pos {
+		value, err := strconv.ParseInt(fields[i+1], 10, 32)
+		if err != nil {
+			return protocol.BlockPos{}, false
+		}
+		pos[i] = int32(value)
+	}
+	return pos, true
 }
