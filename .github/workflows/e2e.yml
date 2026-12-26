@@ -13,8 +13,6 @@ jobs:
       matrix: ${{ steps.build.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version: stable, cache: false }
       - id: build
         run: python3 e2e/matrix.py
 
@@ -38,9 +36,9 @@ jobs:
 
       - name: Download Waterdog, server and PHP
         env:
-          WATERDOG_JAR_URL: ${{ vars.WATERDOG_JAR_URL }}
-          SERVER_PHAR_URL: ${{ vars.SERVER_PHAR_URL }}
-          PHP_TARBALL_URL: ${{ vars.PHP_TARBALL_URL }}
+          WATERDOG_JAR_URL: https://github.com/WaterdogPE/WaterdogPE/releases/download/latest/Waterdog.jar
+          SERVER_PHAR_URL: https://github.com/axolotl-pm/PocketMine-MP/releases/download/5.53.0/PocketMine-MP.phar
+          PHP_TARBALL_URL: https://github.com/pmmp/PHP-Binaries/releases/download/pm5-php-8.3-latest/PHP-8.3-Linux-x86_64-PM5.tar.gz
         run: |
           mkdir -p libs deps/php
           curl -fsSL "$WATERDOG_JAR_URL" -o libs/Waterdog.jar

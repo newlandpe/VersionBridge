@@ -1,70 +1,62 @@
 #!/usr/bin/env python3
-"""Build the CI matrix: for every protocol, the newest gophertunnel tag that speaks it."""
+"""Print the CI matrix. Tags were read from CurrentProtocol in each gophertunnel tag (2026-12-26).
+
+Protocol 843 has no gophertunnel release, so it has no bot.
+"""
 import json
 import os
-import pathlib
-import re
-import subprocess
 
-MODULE = "github.com/sandertv/gophertunnel"
-LOW, NATIVE = 475, 2259
+TAGS = {
+    475: "v1.18.2",
+    486: "v1.19.6",
+    503: "v1.19.13",
+    527: "v1.21.2",
+    534: "v1.23.0",
+    544: "v1.24.4",
+    545: "v1.24.6",
+    554: "v1.24.13",
+    557: "v1.25.2",
+    560: "v1.26.1",
+    567: "v1.27.3",
+    568: "v1.27.4",
+    575: "v1.28.2",
+    582: "v1.29.0",
+    589: "v1.30.0",
+    594: "v1.31.1",
+    618: "v1.32.2",
+    622: "v1.33.0",
+    630: "v1.34.1",
+    649: "v1.35.0",
+    662: "v1.36.1",
+    671: "v1.37.0",
+    685: "v1.38.0",
+    686: "v1.39.3",
+    712: "v1.40.1",
+    729: "v1.41.1",
+    748: "v1.42.2",
+    766: "v1.43.1",
+    776: "v1.44.0",
+    786: "v1.45.1",
+    800: "v1.46.0",
+    818: "v1.47.6",
+    819: "v1.48.1",
+    827: "v1.49.1",
+    844: "v1.50.1",
+    859: "v1.51.0",
+    860: "v1.51.1",
+    898: "v1.53.0",
+    924: "v1.54.0",
+    944: "v1.55.2",
+    975: "v1.56.2",
+    1001: "v1.57.1",
+    2168: "v1.59.0",
+    2169: "v1.61.0",
+    2193: "v1.62.0",
+    2225: "v1.63.0",
+    2259: "v1.64.1",
+}
 
-
-def go(*args):
-    return subprocess.check_output(["go", *args], text=True)
-
-
-def version_key(tag):
-    return [int(n) for n in re.findall(r"\d+", tag)]
-
-
-def supported():
-    """Protocols listed in the plugin's ProtocolVersion source file."""
-    found = set()
-    for path in pathlib.Path("src").rglob("ProtocolVersion.java"):
-        for n in re.findall(r"\b\d{3,4}\b", path.read_text()):
-            if LOW <= int(n) <= NATIVE:
-                found.add(int(n))
-    return found
-
-
-def main():
-    tags = json.loads(go("list", "-m", "-versions", "-json", MODULE))["Versions"]
-    by_protocol = {}
-    for tag in sorted(tags, key=version_key, reverse=True):
-        info = json.loads(go("mod", "download", "-json", f"{MODULE}@{tag}"))
-        source = pathlib.Path(info["Dir"], "minecraft/protocol/info.go")
-        match = source.exists() and re.search(r"CurrentProtocol\s*=\s*(\d+)", source.read_text())
-        if not match:
-            continue
-        protocol = int(match[1])
-        if protocol < LOW:
-            break
-        if protocol <= NATIVE:
-            by_protocol.setdefault(protocol, tag)
-
-    wanted = supported()
-    if wanted:
-        wanted.add(NATIVE)
-        missing = sorted(wanted - by_protocol.keys())
-        by_protocol = {p: t for p, t in by_protocol.items() if p in wanted}
-    else:
-        missing = []
-        print("::warning::ProtocolVersion.java not found or has no numbers; using all releases")
-
-    if not by_protocol:
-        raise SystemExit("no protocols found")
-
-    include = [{"protocol": p, "gophertunnel": t} for p, t in sorted(by_protocol.items())]
-    summary = f"Bot coverage: {len(include)} protocols\n\nNo gophertunnel release for: {missing or 'none'}\n"
-    print(summary)
-    if missing:
-        print(f"::warning::Protocols without a bot: {missing}")
-    with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        f.write(f"matrix={json.dumps({'include': include})}\n")
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-        f.write(summary)
-
-
-if __name__ == "__main__":
-    main()
+include = [{"protocol": p, "gophertunnel": t} for p, t in sorted(TAGS.items())]
+line = f"matrix={json.dumps({'include': include})}"
+with open(os.environ.get("GITHUB_OUTPUT", "/dev/stdout"), "a") as f:
+    f.write(line + "\n")

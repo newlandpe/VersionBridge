@@ -32,6 +32,8 @@ func main() {
 	for i := 0; i < 6; i++ {
 		conn, err = minecraft.Dialer{
 			IdentityData: login.IdentityData{DisplayName: "CIBot"},
+			// PocketMine rejects a login with an empty arm size or skin color.
+			ClientData: login.ClientData{ArmSize: "wide", SkinColour: "#ffb37b62"},
 		}.DialTimeout("raknet", *addr, 20*time.Second)
 		if err == nil {
 			break

@@ -41,10 +41,14 @@ online_mode: false
 use_login_extras: false
 CFG
 
-trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+# Each process runs in its own group: PocketMine leaves a console reader child that keeps the port.
+PIDS=()
+cleanup() { for p in "${PIDS[@]}"; do kill -KILL -- "-$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
 
-(cd "$WORK/server" && tail -f /dev/null | "$PHP" "$SERVER_PHAR" --no-wizard --disable-ansi \
-  --data="$WORK/server" --plugins="$WORK/server/plugins") > "$WORK/server.log" 2>&1 &
+(cd "$WORK/server" && exec setsid "$PHP" "$SERVER_PHAR" --no-wizard --disable-ansi \
+  --data="$WORK/server" --plugins="$WORK/server/plugins" < <(exec tail -f /dev/null)) > "$WORK/server.log" 2>&1 &
+PIDS+=($!)
 
 for _ in $(seq 60); do
   grep -q 'Done (' "$WORK/server.log" && break
@@ -52,14 +56,17 @@ for _ in $(seq 60); do
 done
 grep -q 'Done (' "$WORK/server.log" || { cat "$WORK/server.log"; echo "server did not start"; exit 1; }
 
-(cd "$WORK/proxy" && tail -f /dev/null | java -jar "$WATERDOG_JAR") > "$WORK/proxy.log" 2>&1 &
+(cd "$WORK/proxy" && exec setsid java -jar "$WATERDOG_JAR" < <(exec tail -f /dev/null)) > "$WORK/proxy.log" 2>&1 &
+PIDS+=($!)
 sleep 10
 
 status=0
 "$BOT" -protocol "$PROTOCOL" -out "$WORK/packets.json" 2>&1 | tee "$WORK/bot.log" || status=1
 
 grep -q 'SCENARIO_DONE' "$WORK/server.log" || { echo "scenario did not run"; status=1; }
-if grep -nE '(WARN|ERROR|FATAL)|Exception' "$WORK/proxy.log"; then
+# Startup noise from WaterdogPE itself, unrelated to translation.
+NOISE='STUN |UDP socket creation failed|Address resolution failed for stun|Custom build\?|Log4j|Advanced terminal'
+if grep -nE '(WARN|ERROR|FATAL)|Exception' "$WORK/proxy.log" | grep -vE "$NOISE"; then
   echo "proxy reported problems (see lines above)"; status=1
 fi
 if grep -nE 'CRITICAL|EMERGENCY' "$WORK/server.log"; then
