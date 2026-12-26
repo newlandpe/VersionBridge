@@ -39,6 +39,8 @@ import org.cloudburstmc.protocol.bedrock.packet.ContainerClosePacket;
 import org.cloudburstmc.protocol.bedrock.packet.ContainerOpenPacket;
 import org.cloudburstmc.protocol.bedrock.packet.CraftingEventPacket;
 import org.cloudburstmc.protocol.bedrock.packet.EmotePacket;
+import org.cloudburstmc.protocol.bedrock.packet.InventoryContentPacket;
+import org.cloudburstmc.protocol.bedrock.packet.InventorySlotPacket;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryTransactionPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ItemStackRequestPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ItemStackResponsePacket;
@@ -71,6 +73,11 @@ public final class PacketNormalizer implements ProtocolStep {
             }
         } else if (packet instanceof ItemStackResponsePacket responses) {
             normalizeItemStackResponses(responses);
+        } else if (packet instanceof InventorySlotPacket slot && slot.getContainerNameData() == null) {
+            // Optional on 1.26.70, mandatory for the 1.21.30+ serializers of older clients.
+            slot.setContainerNameData(new FullContainerName(ContainerSlotType.ANVIL_INPUT, null));
+        } else if (packet instanceof InventoryContentPacket content && content.getContainerNameData() == null) {
+            content.setContainerNameData(new FullContainerName(ContainerSlotType.ANVIL_INPUT, null));
         }
         out.accept(packet);
     }

@@ -55,12 +55,7 @@ jobs:
           ./build.sh
 
       - name: Build bot
-        run: |
-          cd e2e/bot
-          go mod init e2ebot
-          go get github.com/sandertv/gophertunnel@${{ matrix.gophertunnel }}
-          go mod tidy
-          go build -o ../../deps/bot .
+        run: e2e/build_bot.sh ${{ matrix.gophertunnel }} deps/bot
 
       - name: Run
         env:

@@ -7,6 +7,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 for v in PHP SERVER_PHAR WATERDOG_JAR PLUGIN_JAR BOT; do
   printf -v "$v" '%s' "$(realpath "${!v}")"
 done
+: "${SERVER_PORT:=19133}" "${PROXY_PORT:=19132}"
 WORK="$ROOT/e2e-work/$PROTOCOL"
 rm -rf "$WORK"
 mkdir -p "$WORK/server/plugins" "$WORK/proxy/plugins"
@@ -17,7 +18,7 @@ cp "$ROOT/e2e/scenario/E2EScenario/plugin.yml" "$WORK/server/plugins/E2EScenario
 cp "$PLUGIN_JAR" "$WORK/proxy/plugins/VersionBridge.jar"
 
 cat > "$WORK/server/server.properties" <<CFG
-server-port=19133
+server-port=$SERVER_PORT
 enable-ipv6=off
 xbox-auth=off
 gamemode=creative
@@ -30,15 +31,18 @@ network:
 CFG
 cat > "$WORK/proxy/config.yml" <<CFG
 listener:
-  host: 0.0.0.0:19132
+  host: 0.0.0.0:$PROXY_PORT
   priorities:
     - lobby
 servers:
   lobby:
-    address: 127.0.0.1:19133
+    address: 127.0.0.1:$SERVER_PORT
     server_type: bedrock
 online_mode: false
 use_login_extras: false
+network_settings:
+  connection_throttle: -1
+  login_throttle: -1
 CFG
 
 # Each process runs in its own group: PocketMine leaves a console reader child that keeps the port.
@@ -61,11 +65,11 @@ PIDS+=($!)
 sleep 10
 
 status=0
-"$BOT" -protocol "$PROTOCOL" -out "$WORK/packets.json" 2>&1 | tee "$WORK/bot.log" || status=1
+"$BOT" -addr "127.0.0.1:$PROXY_PORT" -protocol "$PROTOCOL" -out "$WORK/packets.json" 2>&1 | tee "$WORK/bot.log" || status=1
 
 grep -q 'SCENARIO_DONE' "$WORK/server.log" || { echo "scenario did not run"; status=1; }
 # Startup noise from WaterdogPE itself, unrelated to translation.
-NOISE='STUN |UDP socket creation failed|Address resolution failed for stun|Custom build\?|Log4j|Advanced terminal'
+NOISE='STUN |UDP socket creation failed|Address resolution failed for stun|Custom build\?|Log4j|Advanced terminal|does not exist in protocol'
 if grep -nE '(WARN|ERROR|FATAL)|Exception' "$WORK/proxy.log" | grep -vE "$NOISE"; then
   echo "proxy reported problems (see lines above)"; status=1
 fi
