@@ -7,6 +7,7 @@ WaterdogPE plugin: connects **Minecraft Bedrock 1.18.0–1.26.60** clients (prot
 ## Build and installation
 1. Place `Waterdog.jar` in `libs/` (a build with codec `2259` support).
 2. Run `python3 tools/gen_content.py` (generates item and entity lists from `axolotl-pm/BedrockData`; requires internet access).
+   Then run `python3 tools/gen_item_renames.py` to refresh the legacy item names (from `axolotl-pm/BedrockItemUpgradeSchema`).
 3. Run `./build.sh` (compiles for Java 17+, packages `build/VersionBridge.jar`, and runs the tests).
 4. Copy `build/VersionBridge.jar` to WaterdogPE's `plugins/` directory.
 
@@ -32,6 +33,7 @@ CloudburstMC codecs translate field formats, while `ProtocolStep` implementation
 - `TranslatingCodecHelper` + `TranslatedBlockDefinition`: zero-traversal translation at the codec layer — intercepts `ItemData`, `ItemDescriptorWithCount`, `EntityDataMap` writes, and `BlockDefinition` reads across all 220+ packet types without per-packet `instanceof` boilerplate.
 - `MethodHandleNormalizer`: cached `MethodHandle` NPE-fallback on packet encoding that fills safe non-trigger null fields (with a one-time warning) if a serializer encounters an unexpected `null`.
 - `PacketNormalizer`: explicit semantic defaults for container close types, `ItemUseTransaction` metadata, `FullContainerName` on item stack requests/responses, and legacy client fields.
+- `ItemRenames`: shows renamed or split items to older clients under their legacy name and meta, and maps them back to the server name.
 - `BlockRemapStep`: translates chunks (including 3D biome palettes using `content/biome-ids/`), subchunks, block-related `LevelEvent` packets (break and hit particles), and `LevelSoundEvent` packets.
 - `ContentRemapStep`: manages startup registries, filters unknown entities (suppressing follow-up packets for hidden entities) and villager trades, filters/translates `CraftingDataPacket` recipes/mixes/reducers and `CreativeContentPacket`, and converts `FrontText` signs for clients before `1.20.0`.
 - `EntityDataSanitizer`: automatically strips `EntityDataMap` keys and `EntityFlag` bits not registered in the target client codec helper.

@@ -34,6 +34,13 @@ public class SelfTest {
     static int failures;
 
     public static void main(String[] args) {
+        var renames = io.github.chernegasergiy.versionbridge.content.ItemRenames.load(527);
+        var wool = renames.toClient("minecraft:orange_wool");
+        if (wool == null || !wool.name().equals("minecraft:wool") || wool.meta() != 1
+                || !"minecraft:orange_wool".equals(renames.splitToServer("minecraft:wool", 1))) {
+            throw new AssertionError("item rename round trip failed for orange_wool");
+        }
+
         for (BedrockCodec client : new BedrockCodec[]{
                 Bedrock_v475.CODEC, Bedrock_v486.CODEC, Bedrock_v503.CODEC,
                 Bedrock_v527.CODEC, Bedrock_v554.CODEC, Bedrock_v575.CODEC,

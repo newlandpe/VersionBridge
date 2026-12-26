@@ -26,6 +26,10 @@ public final class KnownContent {
         this.names = names;
     }
 
+    static int[] tables() {
+        return TABLES;
+    }
+
     public boolean contains(String name) {
         return names.contains(name);
     }

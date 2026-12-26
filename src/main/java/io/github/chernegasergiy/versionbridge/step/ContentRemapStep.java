@@ -3,6 +3,7 @@ package io.github.chernegasergiy.versionbridge.step;
 import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.github.chernegasergiy.versionbridge.block.BlockMapping;
+import io.github.chernegasergiy.versionbridge.content.ItemRenames;
 import io.github.chernegasergiy.versionbridge.content.KnownContent;
 import io.github.chernegasergiy.versionbridge.content.KnownItems;
 import io.github.chernegasergiy.versionbridge.content.KnownEntityRuntimeIds;
@@ -65,6 +66,7 @@ public final class ContentRemapStep implements ProtocolStep {
     private final java.util.Map<Long, Long> uniqueToRuntime = new java.util.HashMap<>();
     private BlockMapping mapping;
     private KnownContent items;
+    private ItemRenames renames = ItemRenames.NONE;
     private KnownContent entities;
     private KnownContent biomes;
     private KnownItems itemPalette;
@@ -82,6 +84,7 @@ public final class ContentRemapStep implements ProtocolStep {
             uniqueToRuntime.clear();
             mapping = start.isBlockNetworkIdsHashed() ? BlockMapping.forProtocol(context.clientProtocol()) : null;
             items = KnownContent.load("items", context.clientProtocol());
+            renames = ItemRenames.load(context.clientProtocol());
             entities = KnownContent.load("entities", context.clientProtocol());
             biomes = KnownContent.load("biomes", context.clientProtocol());
             KnownContent knownBlocks = KnownContent.load("blocks", context.clientProtocol());
@@ -174,14 +177,14 @@ public final class ContentRemapStep implements ProtocolStep {
             if (hiddenEntities.contains(event.getRuntimeEntityId())) return;
             if (event.getType() == EntityEventType.EATING_ITEM) {
                 int itemId = event.getData() >> 16;
-                int meta = event.getData() & 0xFFFF;
+                int meta = clientMeta(itemId, event.getData() & 0xFFFF);
                 Integer mapped = remapItemIdToClient(itemId);
                 if (mapped == null) return;
                 event.setData((mapped << 16) | meta);
             }
         } else if (packet instanceof LevelEventPacket event && event.getType() == ParticleType.ICON_CRACK) {
             int itemId = event.getData() >> 16;
-            int meta = event.getData() & 0xFFFF;
+            int meta = clientMeta(itemId, event.getData() & 0xFFFF);
             Integer mapped = remapItemIdToClient(itemId);
             if (mapped == null) return;
             event.setData((mapped << 16) | meta);
@@ -201,9 +204,14 @@ public final class ContentRemapStep implements ProtocolStep {
         if (packet instanceof EntityEventPacket event && event.getType() == EntityEventType.EATING_ITEM) {
             int itemId = event.getData() >> 16;
             int meta = event.getData() & 0xFFFF;
-            Integer mapped = remapItemIdToServer(itemId);
-            if (mapped != null) {
-                event.setData((mapped << 16) | meta);
+            ItemDefinition clientDef = clientItemsById.get(itemId);
+            if (clientDef != null) {
+                String name = clientDef.getIdentifier();
+                boolean split = renames.splitToServer(name, meta) != null;
+                ItemDefinition serverDef = serverItems.get(serverName(name, meta));
+                if (serverDef != null) {
+                    event.setData((serverDef.getRuntimeId() << 16) | (split ? 0 : meta));
+                }
             }
         }
         out.accept(packet);
@@ -265,10 +273,12 @@ public final class ContentRemapStep implements ProtocolStep {
         if (ingredient == null || !(ingredient.getDescriptor() instanceof DefaultDescriptor descriptor)) return ingredient;
         ItemDefinition source = descriptor.getItemId();
         if (source == null || source.getRuntimeId() == 0 || source.getIdentifier() == null) return ingredient;
-        ItemDefinition target = serverItems.get(source.getIdentifier());
+        boolean split = renames.splitToServer(source.getIdentifier(), descriptor.getAuxValue()) != null;
+        ItemDefinition target = serverItems.get(serverName(source.getIdentifier(), descriptor.getAuxValue()));
         if (target == null) return ingredient;
         return new ItemDescriptorWithCount(
-                new DefaultDescriptor(target, descriptor.getAuxValue(), descriptor.getIdentifier()), ingredient.getCount());
+                new DefaultDescriptor(target, split ? 0 : descriptor.getAuxValue(), descriptor.getIdentifier()),
+                ingredient.getCount());
     }
 
     private void remapCraftingData(CraftingDataPacket crafting, int clientProtocol) {
@@ -293,8 +303,9 @@ public final class ContentRemapStep implements ProtocolStep {
             Integer reagent = remapItemIdToClient(mix.getReagentId());
             Integer output = remapItemIdToClient(mix.getOutputId());
             if (input == null || reagent == null || output == null) continue;
-            kept.add(new PotionMixData(input, mix.getInputMeta(), reagent, mix.getReagentMeta(),
-                    output, mix.getOutputMeta()));
+            kept.add(new PotionMixData(input, clientMeta(mix.getInputId(), mix.getInputMeta()),
+                    reagent, clientMeta(mix.getReagentId(), mix.getReagentMeta()),
+                    output, clientMeta(mix.getOutputId(), mix.getOutputMeta())));
         }
         mixes.clear();
         mixes.addAll(kept);
@@ -320,7 +331,7 @@ public final class ContentRemapStep implements ProtocolStep {
         for (MaterialReducer reducer : reducers) {
             int rawInput = reducer.getInputId();
             int inputItemId = rawInput >> 16;
-            int inputMeta = rawInput & 0x7FFF;
+            int inputMeta = clientMeta(inputItemId, rawInput & 0x7FFF);
             Integer mappedInput = remapItemIdToClient(inputItemId);
             if (mappedInput == null) continue;
             Object2IntMap<ItemDefinition> counts = new Object2IntOpenHashMap<>();
@@ -349,16 +360,22 @@ public final class ContentRemapStep implements ProtocolStep {
     private Integer remapItemIdToClient(int serverRuntimeId) {
         ItemDefinition serverDef = serverItemsById.get(serverRuntimeId);
         if (serverDef == null || serverDef.getIdentifier() == null) return null;
-        if (items != null && !items.contains(serverDef.getIdentifier())) return null;
         ItemDefinition clientDef = clientItems.get(serverDef.getIdentifier());
         return clientDef == null ? null : clientDef.getRuntimeId();
     }
 
-    private Integer remapItemIdToServer(int clientRuntimeId) {
-        ItemDefinition clientDef = clientItemsById.get(clientRuntimeId);
-        if (clientDef == null || clientDef.getIdentifier() == null) return null;
-        ItemDefinition serverDef = serverItems.get(clientDef.getIdentifier());
-        return serverDef == null ? null : serverDef.getRuntimeId();
+    private int clientMeta(int serverRuntimeId, int meta) {
+        ItemDefinition serverDef = serverItemsById.get(serverRuntimeId);
+        ItemRenames.Alias alias = serverDef == null ? null : renames.toClient(serverDef.getIdentifier());
+        return alias == null ? meta : alias.applyTo(meta);
+    }
+
+    private String serverName(String clientName, int meta) {
+        String split = renames.splitToServer(clientName, meta);
+        if (split != null) return split;
+        if (serverItems.containsKey(clientName)) return clientName;
+        String renamed = renames.renamedToServer(clientName);
+        return renamed == null ? clientName : renamed;
     }
 
     private void filterTradeOffers(UpdateTradePacket trade) {
@@ -515,7 +532,8 @@ public final class ContentRemapStep implements ProtocolStep {
             ItemDefinition def = defDesc.getItemId();
             if (def == null || def.getRuntimeId() == 0) return true;
             String id = def.getIdentifier();
-            return items == null || id == null || "unknown".equals(id) || items.contains(id);
+            return items == null || id == null || "unknown".equals(id) || items.contains(id)
+                    || renames.toClient(id) != null;
         }
         if (desc instanceof ItemTagDescriptor || desc instanceof MolangDescriptor || desc instanceof DeferredDescriptor) {
             return clientProtocol >= 554;
@@ -544,8 +562,10 @@ public final class ContentRemapStep implements ProtocolStep {
         if (source == null || source.getRuntimeId() == 0 || source.getIdentifier() == null) return ingredient;
         ItemDefinition target = clientItems.get(source.getIdentifier());
         if (target == null) return null;
+        ItemRenames.Alias alias = renames.toClient(source.getIdentifier());
+        int aux = alias == null ? descriptor.getAuxValue() : alias.applyTo(descriptor.getAuxValue());
         return new ItemDescriptorWithCount(
-                new DefaultDescriptor(target, descriptor.getAuxValue(), descriptor.getIdentifier()),
+                new DefaultDescriptor(target, aux, descriptor.getIdentifier()),
                 ingredient.getCount());
     }
 
@@ -576,8 +596,13 @@ public final class ContentRemapStep implements ProtocolStep {
             return item;
         }
         String identifier = item.getDefinition().getIdentifier();
-        if (items != null && !items.contains(identifier)) {
+        ItemRenames.Alias alias = renames.toClient(identifier);
+        if (items != null && !items.contains(identifier)
+                && (alias == null || !clientItems.containsKey(identifier))) {
             return unknownSlotPlaceholder(item, identifier);
+        }
+        if (alias != null && alias.applyTo(item.getDamage()) != item.getDamage()) {
+            item = item.toBuilder().damage(alias.applyTo(item.getDamage())).build();
         }
         ItemDefinition targetDefinition = clientItems.get(identifier);
         if (targetDefinition != null && targetDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
@@ -626,7 +651,12 @@ public final class ContentRemapStep implements ProtocolStep {
 
     private ItemData toServer(ItemData item) {
         if (item == null || item.getDefinition() == null) return item;
-        ItemDefinition serverDefinition = serverItems.get(item.getDefinition().getIdentifier());
+        String clientName = item.getDefinition().getIdentifier();
+        boolean split = renames.splitToServer(clientName, item.getDamage()) != null;
+        ItemDefinition serverDefinition = serverItems.get(serverName(clientName, item.getDamage()));
+        if (split && serverDefinition != null) {
+            item = item.toBuilder().damage(0).build();
+        }
         if (serverDefinition == null && items != null && !items.contains(item.getDefinition().getIdentifier())) {
             return ItemData.AIR;
         }
@@ -653,25 +683,36 @@ public final class ContentRemapStep implements ProtocolStep {
 
     private List<ItemDefinition> mapItemDefinitions(List<ItemDefinition> definitions) {
         List<ItemDefinition> target = new ArrayList<>(definitions.size());
+        java.util.Map<String, ItemDefinition> byClientName = new java.util.HashMap<>();
         for (ItemDefinition definition : definitions) {
             String identifier = definition.getIdentifier();
-            if (identifier == null || (items != null && !items.contains(identifier))) {
-                continue;
+            if (identifier == null) continue;
+            String clientName = identifier;
+            if (items != null && !items.contains(identifier)) {
+                ItemRenames.Alias alias = renames.toClient(identifier);
+                if (alias == null) continue;
+                clientName = alias.name();
             }
-            Integer runtimeId = itemPalette == null ? null : itemPalette.runtimeId(identifier);
-            if (itemPalette != null && runtimeId == null && !definition.isComponentBased()) continue;
-            int id = runtimeId == null ? definition.getRuntimeId() : runtimeId;
-            ItemDefinition mapped = new SimpleItemDefinition(identifier, id, definition.getVersion(),
-                    definition.isComponentBased(), definition.getComponentData());
+            // Several server items may share one legacy definition (split by meta).
+            ItemDefinition mapped = byClientName.get(clientName);
+            if (mapped == null) {
+                Integer runtimeId = itemPalette == null ? null : itemPalette.runtimeId(clientName);
+                if (itemPalette != null && runtimeId == null && !definition.isComponentBased()) continue;
+                int id = runtimeId == null ? definition.getRuntimeId() : runtimeId;
+                mapped = new SimpleItemDefinition(clientName, id, definition.getVersion(),
+                        definition.isComponentBased(), definition.getComponentData());
+                byClientName.put(clientName, mapped);
+                target.add(mapped);
+            }
             clientItems.put(identifier, mapped);
             clientItemsById.put(mapped.getRuntimeId(), mapped);
-            target.add(mapped);
         }
         return target;
     }
 
     private void installClientItems(List<ItemDefinition> definitions, TranslationContext context) {
-        context.clientItemDefinitions(new ArrayList<>(clientItems.values()));
+        context.clientItemDefinitions(clientItems.values().stream().distinct()
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
     }
 
     private void filterEntityIdentifiers(AvailableEntityIdentifiersPacket packet) {
