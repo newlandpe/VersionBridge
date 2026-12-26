@@ -37,6 +37,7 @@ import org.cloudburstmc.protocol.bedrock.packet.CodeBuilderSourcePacket;
 import org.cloudburstmc.protocol.bedrock.packet.CommandBlockUpdatePacket;
 import org.cloudburstmc.protocol.bedrock.packet.ContainerClosePacket;
 import org.cloudburstmc.protocol.bedrock.packet.ContainerOpenPacket;
+import org.cloudburstmc.protocol.bedrock.packet.CraftingEventPacket;
 import org.cloudburstmc.protocol.bedrock.packet.EmotePacket;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryTransactionPacket;
 import org.cloudburstmc.protocol.bedrock.packet.ItemStackRequestPacket;
@@ -76,6 +77,9 @@ public final class PacketNormalizer implements ProtocolStep {
 
     @Override
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
+        if (packet instanceof CraftingEventPacket) {
+            return;
+        }
         if (packet instanceof ContainerClosePacket close) {
             ContainerType known = openContainers.remove(close.getId());
             if (close.getType() == null) {
