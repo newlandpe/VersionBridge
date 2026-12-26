@@ -37,6 +37,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private final BedrockCodecHelper clientWriteHelper;
     private final BedrockCodecHelper serverWriteHelper;
     private final EntityDataSanitizer entityDataSanitizer;
+    private final CommandParamSanitizer commandParamSanitizer;
     private UnaryOperator<ItemData> itemToClient = UnaryOperator.identity();
     private UnaryOperator<ItemData> itemToServer = UnaryOperator.identity();
     private UnaryOperator<ItemDescriptorWithCount> ingredientToClient = UnaryOperator.identity();
@@ -64,6 +65,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         this.clientReadHelper = newHelper(clientCodec);
         this.serverReadHelper = newHelper(serverCodec);
         this.entityDataSanitizer = EntityDataSanitizer.forHelper(rawClientHelper);
+        this.commandParamSanitizer = CommandParamSanitizer.forCodec(clientCodec);
         this.clientWriteHelper = TranslatingCodecHelper.wrap(
                 rawClientHelper,
                 item -> itemToClient.apply(item),
@@ -243,6 +245,9 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
             if (codec.getPacketDefinition(packet.getClass()) == null) {
                 warnOnce(packet.getClass().getSimpleName() + " does not exist in protocol " + codec.getProtocolVersion());
                 return null;
+            }
+            if (toClient && packet instanceof AvailableCommandsPacket commands && commandParamSanitizer != null) {
+                commandParamSanitizer.sanitize(commands);
             }
             int id = codec.getPacketDefinition(packet.getClass()).getId();
             BedrockCodecHelper helper = toClient ? clientWriteHelper : serverWriteHelper;

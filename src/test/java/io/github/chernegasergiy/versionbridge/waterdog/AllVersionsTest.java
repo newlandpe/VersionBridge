@@ -574,6 +574,29 @@ public class AllVersionsTest {
         require(afterOut.size() == 1, "runtime ID remained hidden after RemoveEntity");
         afterOut.forEach(BedrockPacketWrapper::release);
 
+        // AvailableCommandsPacket replaces unsupported CommandParam types with STRING
+        var cmdParam = new org.cloudburstmc.protocol.bedrock.data.command.CommandParamData();
+        cmdParam.setName("marker");
+        cmdParam.setType(org.cloudburstmc.protocol.bedrock.data.command.CommandParam.CLOCK_TIME_MARKER_NAME);
+        var cmd = new org.cloudburstmc.protocol.bedrock.data.command.CommandData(
+                "testcmd", "desc", java.util.Set.of(),
+                org.cloudburstmc.protocol.bedrock.data.command.CommandPermission.ANY,
+                null, List.of(),
+                new org.cloudburstmc.protocol.bedrock.data.command.CommandOverloadData[]{
+                        new org.cloudburstmc.protocol.bedrock.data.command.CommandOverloadData(
+                                false,
+                                new org.cloudburstmc.protocol.bedrock.data.command.CommandParamData[]{cmdParam})
+                });
+        var commands = new AvailableCommandsPacket();
+        commands.getCommands().add(cmd);
+        var cmdOut = sendClient(session, commands);
+        require(cmdOut.size() == 1, "AvailableCommandsPacket with new CommandParam dropped");
+        var decodedCmds = (AvailableCommandsPacket) decodeClient(clientCodec, cmdOut.get(0));
+        cmdOut.forEach(BedrockPacketWrapper::release);
+        require(decodedCmds.getCommands().get(0).getOverloads()[0].getOverloads()[0].getType()
+                        == org.cloudburstmc.protocol.bedrock.data.command.CommandParam.STRING,
+                "unsupported CommandParam was not replaced with STRING");
+
         require(warnings.isEmpty(), "Unexpected warnings: " + warnings);
     }
 
