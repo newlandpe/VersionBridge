@@ -24,11 +24,12 @@ public final class VersionBridgePlugin extends Plugin {
         getProxy().getEventManager().subscribe(ServerConnectedEvent.class, this::onConnected);
         // Pre-create this EventManager entry; proxy commands arrive on network threads.
         getProxy().getEventManager().subscribe(DispatchCommandEvent.class, this::onDispatchCommand);
-        getLogger().info("VersionBridge: клієнти 1.19.0–1.26.60 -> сервери 1.26.70");
+        getLogger().info("VersionBridge: clients 1.19.0-1.26.60 -> servers 1.26.70");
     }
 
     private void onDispatchCommand(DispatchCommandEvent event) {
         if (event.getResolvedCommand() != null || !(event.getSender() instanceof ProxiedPlayer player)) return;
+        if (player.getProtocol().getProtocol() >= ProtocolVersion.MINECRAFT_PE_1_26_70.getProtocol()) return;
         var downstream = player.getDownstreamConnection();
         if (downstream == null || !downstream.isConnected()) return;
 
@@ -65,14 +66,14 @@ public final class VersionBridgePlugin extends Plugin {
         }
         var path = Versions.steps(client.getProtocol(), server.getProtocol());
         if (path.isEmpty()) {
-            getLogger().warn("Немає перекладу для {} ({})", client.getMinecraftVersion(), player.getName());
+            getLogger().warn("No translation path for {} ({})", client.getMinecraftVersion(), player.getName());
             return;
         }
         // WaterdogPE may expose a runtime codec with no packet definitions; translate with the built-in codec table.
         var session = new TranslationSession(client.getDefaultCodec(), server.getDefaultCodec(), path.get(),
                 message -> getLogger().warn("[{}] {}", player.getName(), message),
                 reason -> {
-                    getLogger().warn("[{}] відключено: {}", player.getName(), reason);
+                    getLogger().warn("[{}] disconnected: {}", player.getName(), reason);
                     // Do not disconnect in the middle of processing a batch.
                     connection.getChannel().eventLoop().execute(() -> player.disconnect(reason));
                 });

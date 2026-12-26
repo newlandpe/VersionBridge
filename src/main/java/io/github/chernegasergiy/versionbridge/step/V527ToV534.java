@@ -24,9 +24,19 @@ public final class V527ToV534 implements ProtocolStep {
         settings.setPlayerPermission(abilities.getPlayerPermission());
         settings.setCommandPermission(abilities.getCommandPermission());
         for (AbilityLayer layer : abilities.getAbilityLayers()) {
+            copy(layer, Ability.BUILD, AdventureSetting.BUILD, settings);
+            copy(layer, Ability.MINE, AdventureSetting.MINE, settings);
+            copy(layer, Ability.DOORS_AND_SWITCHES, AdventureSetting.DOORS_AND_SWITCHES, settings);
+            copy(layer, Ability.OPEN_CONTAINERS, AdventureSetting.OPEN_CONTAINERS, settings);
+            copy(layer, Ability.ATTACK_PLAYERS, AdventureSetting.ATTACK_PLAYERS, settings);
+            copy(layer, Ability.ATTACK_MOBS, AdventureSetting.ATTACK_MOBS, settings);
+            copy(layer, Ability.OPERATOR_COMMANDS, AdventureSetting.OPERATOR, settings);
+            copy(layer, Ability.TELEPORT, AdventureSetting.TELEPORT, settings);
             copy(layer, Ability.MAY_FLY, AdventureSetting.MAY_FLY, settings);
             copy(layer, Ability.FLYING, AdventureSetting.FLYING, settings);
             copy(layer, Ability.NO_CLIP, AdventureSetting.NO_CLIP, settings);
+            copy(layer, Ability.MUTED, AdventureSetting.MUTED, settings);
+            copy(layer, Ability.WORLD_BUILDER, AdventureSetting.WORLD_BUILDER, settings);
         }
         out.accept(settings);
     }

@@ -45,7 +45,7 @@ public final class V766ToV776 implements ProtocolStep {
         } else if (held.size() < HOLD_LIMIT) {
             held.add(packet);
         } else {
-            context.warnOnce("Сервер не надіслав реєстр предметів після StartGame");
+            context.warnOnce("Server did not send item registry after StartGame");
             ReferenceCountUtil.release(packet);
         }
     }

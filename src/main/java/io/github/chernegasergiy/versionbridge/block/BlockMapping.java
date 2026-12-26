@@ -33,7 +33,7 @@ public final class BlockMapping {
         String path = "/blocks/" + protocol + ".bin.gz";
         InputStream resource = BlockMapping.class.getResourceAsStream(path);
         if (resource == null) {
-            throw new IllegalStateException("Немає таблиці блоків " + path);
+            throw new IllegalStateException("Missing block table " + path);
         }
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(resource)))) {
             fallback = in.readInt();

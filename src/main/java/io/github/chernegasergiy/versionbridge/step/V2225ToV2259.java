@@ -32,8 +32,8 @@ public final class V2225ToV2259 implements ProtocolStep {
         if (packet instanceof StartGamePacket start) {
             if (!start.isBlockNetworkIdsHashed()) {
                 rejected = true;
-                context.reject("Цей сервер не підтримує вашу версію Minecraft: "
-                        + "на ньому вимкнено хешовані ID блоків (blockNetworkIdsHashed).");
+                context.reject("This server does not support your Minecraft version: "
+                        + "hashed block IDs (blockNetworkIdsHashed) are disabled.");
                 return;
             }
             // New servers accept only server-authoritative movement (PlayerAuthInput).
@@ -62,7 +62,7 @@ public final class V2225ToV2259 implements ProtocolStep {
             // Update authentication and fill required clientData fields for server 1.26.70.
             context.upgradeLogin(login);
         } else if (packet instanceof RequestChunkRadiusPacket radius && radius.getMaxRadius() == 0) {
-            radius.setMaxRadius(radius.getRadius()); // поле з'явилося в 1.19.80
+            radius.setMaxRadius(radius.getRadius()); // field added in 1.19.80
         } else if (packet instanceof PlayerAuthInputPacket input) {
             if (input.getPlayMode() == null) input.setPlayMode(ClientPlayMode.NORMAL);
             if (input.getInputInteractionModel() == null) input.setInputInteractionModel(InputInteractionModel.CROSSHAIR);

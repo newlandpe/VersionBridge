@@ -121,7 +121,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
                 var buf = wrapper.getPacketBuffer().retainedSlice();
                 try {
                     VarInts.readUnsignedInt(buf);
-                    buf.readUnsignedShortLE(); // поріг стиснення
+                    buf.readUnsignedShortLE(); // compression threshold
                     NetworkSettingsPacket packet = new NetworkSettingsPacket();
                     packet.setCompressionAlgorithm(switch (buf.readUnsignedShortLE()) {
                         case 0 -> PacketCompressionAlgorithm.ZLIB;

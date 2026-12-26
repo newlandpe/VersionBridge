@@ -1,2 +1,4 @@
 build/
 libs/
+logs/
+tools/__pycache__/
