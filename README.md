@@ -1,5 +1,7 @@
 # VersionBridge
 
+[![build](https://github.com/newlandpe/VersionBridge/actions/workflows/build.yml/badge.svg)](https://github.com/newlandpe/VersionBridge/actions/workflows/build.yml)
+
 WaterdogPE plugin: connects **Minecraft Bedrock 1.18.0–1.26.60** clients (protocols `475–2225`) to a **1.26.70** server (`2259`).
 
 ## Build and installation
