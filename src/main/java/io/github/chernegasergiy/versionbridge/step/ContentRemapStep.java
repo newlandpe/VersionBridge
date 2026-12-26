@@ -75,6 +75,9 @@ public final class ContentRemapStep implements ProtocolStep {
     private final java.util.Map<Integer, ItemDefinition> serverItemsById = new java.util.HashMap<>();
     private final java.util.Map<String, ItemDefinition> clientItems = new java.util.HashMap<>();
     private final java.util.Map<Integer, ItemDefinition> clientItemsById = new java.util.HashMap<>();
+    // Definitions this step created itself, compared by identity: anything carrying one is already translated.
+    private final java.util.Set<ItemDefinition> translated =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
     @Override
     public void clientbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
@@ -103,6 +106,7 @@ public final class ContentRemapStep implements ProtocolStep {
             serverItemsById.clear();
             clientItems.clear();
             clientItemsById.clear();
+            translated.clear();
             if (start.getItemDefinitions() != null && !start.getItemDefinitions().isEmpty()) {
                 installServerItems(start.getItemDefinitions(), context);
                 List<ItemDefinition> target = mapItemDefinitions(start.getItemDefinitions());
@@ -585,6 +589,9 @@ public final class ContentRemapStep implements ProtocolStep {
         }
         ItemDefinition source = descriptor.getItemId();
         if (source == null || source.getRuntimeId() == 0 || source.getIdentifier() == null) return ingredient;
+        // The encoder remaps recipes a second time. A legacy name such as minecraft:scute is unknown to
+        // the server, so looking it up again would empty the ingredient and hang the recipe book.
+        if (translated.contains(source)) return ingredient;
         ItemDefinition target = clientItems.get(source.getIdentifier());
         if (target == null) return null;
         ItemRenames.Alias alias = renames.toClient(source.getIdentifier());
@@ -620,6 +627,7 @@ public final class ContentRemapStep implements ProtocolStep {
         if (item == null || item.getDefinition() == null || item.getDefinition().getRuntimeId() == 0) {
             return item;
         }
+        if (translated.contains(item.getDefinition())) return item;
         String identifier = item.getDefinition().getIdentifier();
         ItemRenames.Alias alias = renames.toClient(identifier);
         if (items != null && !items.contains(identifier)
@@ -630,7 +638,7 @@ public final class ContentRemapStep implements ProtocolStep {
             item = item.toBuilder().damage(alias.applyTo(item.getDamage())).build();
         }
         ItemDefinition targetDefinition = clientItems.get(identifier);
-        if (targetDefinition != null && targetDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
+        if (targetDefinition != null) {
             item = item.toBuilder().definition(targetDefinition).build();
         }
         BlockDefinition block = item.getBlockDefinition();
@@ -727,6 +735,7 @@ public final class ContentRemapStep implements ProtocolStep {
                 mapped = new SimpleItemDefinition(clientName, id, definition.getVersion(),
                         definition.isComponentBased(), definition.getComponentData());
                 byClientName.put(clientName, mapped);
+                translated.add(mapped);
                 target.add(mapped);
             }
             clientItems.put(identifier, mapped);

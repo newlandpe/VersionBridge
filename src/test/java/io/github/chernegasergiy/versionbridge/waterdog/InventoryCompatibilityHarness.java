@@ -19,6 +19,11 @@ import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleBlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemVersion;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.CraftingDataType;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.RecipeUnlockingRequirement;
+import org.cloudburstmc.protocol.bedrock.data.inventory.crafting.recipe.ShapelessRecipeData;
+import org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.DefaultDescriptor;
+import org.cloudburstmc.protocol.bedrock.data.inventory.descriptor.ItemDescriptorWithCount;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.TextProcessingEventOrigin;
 import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftLoomAction;
@@ -28,6 +33,7 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventorySou
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.InventoryTransactionType;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
+import org.cloudburstmc.protocol.bedrock.packet.CraftingDataPacket;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryContentPacket;
 import org.cloudburstmc.protocol.bedrock.packet.InventorySlotPacket;
 import org.cloudburstmc.protocol.bedrock.packet.InventoryTransactionPacket;
@@ -134,6 +140,7 @@ public final class InventoryCompatibilityHarness {
             // Verify TranslatingCodecHelper uses direct forwarding (not Proxy) and remaps items via writeArray/writeInventoryActions
             verifyDirectForwardingAndRemapping(session);
         }
+        verifyRenamedRecipeIngredient();
         if (!warnings.isEmpty()) {
             throw new AssertionError("Unexpected bridge warnings: " + warnings);
         }
@@ -243,6 +250,110 @@ public final class InventoryCompatibilityHarness {
         require(decodedTx.getActions().size() == 1
                 && decodedTx.getActions().get(0).getFromItem().getDefinition().getRuntimeId() == serverStoneId,
                 "client stone runtime ID in InventoryActionData was not remapped to server runtime ID");
+    }
+
+    /** Recipes pass through the remapper twice; renamed ingredients and block results must survive both. */
+    private static void verifyRenamedRecipeIngredient() {
+        final int[] blockPair = remappedBlockPair();
+        var warnings = new java.util.ArrayList<String>();
+        try (var session = new TranslationSession(CLIENT, SERVER,
+                Versions.steps(527, 2259).orElseThrow(), warnings::add)) {
+            StartGamePacket start = fillDefaults(new StartGamePacket());
+            start.setBlockNetworkIdsHashed(true);
+            BedrockPacketWrapper startWire = encode(SERVER, start);
+            try {
+                session.clientbound(startWire, ByteBufAllocator.DEFAULT).forEach(BedrockPacketWrapper::release);
+            } finally {
+                startWire.release();
+            }
+            ItemDefinition scute = new SimpleItemDefinition(
+                    "minecraft:turtle_scute", 900, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+            ItemDefinition stone = new SimpleItemDefinition(
+                    "minecraft:stone", 901, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+            ItemComponentPacket components = new ItemComponentPacket();
+            components.getItems().add(scute);
+            components.getItems().add(stone);
+            BedrockPacketWrapper componentWire = encode(SERVER, components);
+            try {
+                session.clientbound(componentWire, ByteBufAllocator.DEFAULT).forEach(BedrockPacketWrapper::release);
+            } finally {
+                componentWire.release();
+            }
+
+            CraftingDataPacket crafting = new CraftingDataPacket();
+            crafting.getShapelessData().add(ShapelessRecipeData.of(CraftingDataType.SHAPELESS, "test:scute",
+                    List.of(new ItemDescriptorWithCount(
+                            new DefaultDescriptor(scute, 32767, "minecraft:turtle_scute"), 1)),
+                    List.of(ItemData.builder().definition(stone).count(1)
+                            .blockDefinition(new SimpleBlockDefinition("unknown", blockPair[0], NbtMap.EMPTY))
+                            .build()),
+                    new java.util.UUID(0, 1), "crafting_table", 0, 1,
+                    RecipeUnlockingRequirement.INVALID));
+            var serverHelper = SERVER.createHelper();
+            serverHelper.setEncodingSettings(EncodingSettings.UNLIMITED);
+            ByteBuf buffer = ByteBufAllocator.DEFAULT.buffer();
+            int id = SERVER.getPacketDefinition(CraftingDataPacket.class).getId();
+            VarInts.writeUnsignedInt(buffer, id);
+            SERVER.tryEncode(serverHelper, buffer, crafting);
+            BedrockPacketWrapper wire = BedrockPacketWrapper.create(id, 0, 0, null, buffer);
+            List<BedrockPacketWrapper> out;
+            try {
+                out = session.clientbound(wire, ByteBufAllocator.DEFAULT);
+            } finally {
+                wire.release();
+            }
+            require(out.size() == 1, "crafting data was dropped: " + warnings);
+            BedrockPacketWrapper wrapper = out.get(0);
+            ByteBuf slice = wrapper.getPacketBuffer().retainedSlice();
+            try {
+                VarInts.readUnsignedInt(slice);
+                var helper = CLIENT.createHelper();
+                helper.setEncodingSettings(EncodingSettings.UNLIMITED);
+                helper.setItemDefinitions(singleItemRegistry(0, "minecraft:air"));
+                helper.setBlockDefinitions(new org.cloudburstmc.protocol.common.DefinitionRegistry<>() {
+                    @Override
+                    public org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition getDefinition(int runtimeId) {
+                        return new SimpleBlockDefinition("unknown", runtimeId, NbtMap.EMPTY);
+                    }
+
+                    @Override
+                    public boolean isRegistered(org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition definition) {
+                        return true;
+                    }
+                });
+                CraftingDataPacket decoded = (CraftingDataPacket) CLIENT.tryDecode(
+                        helper, slice, wrapper.getPacketId(), PacketRecipient.CLIENT);
+                require(decoded.getCraftingData().size() == 1, "recipe was dropped");
+                ShapelessRecipeData recipe = (ShapelessRecipeData) decoded.getCraftingData().get(0);
+                require(recipe.getIngredients().get(0).getDescriptor() instanceof DefaultDescriptor d
+                        && d.getItemId() != null && d.getItemId().getRuntimeId() != 0
+                        && d.getItemId().getRuntimeId() != 900,
+                        "renamed recipe ingredient was emptied or not remapped");
+                require(recipe.getResults().get(0).getBlockDefinition().getRuntimeId() == blockPair[1],
+                        "recipe result block was remapped twice");
+                System.out.println("OK   1.19.0 recipe with renamed ingredient");
+            } finally {
+                slice.release();
+                out.forEach(BedrockPacketWrapper::release);
+            }
+        }
+    }
+
+    /** @return {server hash, client ID} of a block that would break if it were remapped a second time. */
+    private static int[] remappedBlockPair() {
+        var mapping = io.github.chernegasergiy.versionbridge.block.BlockMapping.forProtocol(527);
+        try (var in = new java.io.DataInputStream(new java.util.zip.GZIPInputStream(
+                InventoryCompatibilityHarness.class.getResourceAsStream("/blocks/527.bin.gz")))) {
+            int fallback = in.readInt();
+            for (int i = in.readInt(); i > 0; i--) {
+                int server = in.readInt();
+                int client = in.readInt();
+                if (client != 0 && client != fallback && !mapping.knows(client)) return new int[] {server, client};
+            }
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        throw new AssertionError("no suitable block mapping");
     }
 
     private static <T> T fillDefaults(T object) {
