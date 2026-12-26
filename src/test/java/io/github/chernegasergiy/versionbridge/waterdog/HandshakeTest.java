@@ -19,7 +19,7 @@ public class HandshakeTest {
     public static void main(String[] args) {
         for (var version : dev.waterdog.waterdogpe.network.protocol.ProtocolVersion.values()) {
             int protocol = version.getProtocol();
-            if (protocol >= 527 && protocol < 554) handshake(version.getCodec());
+            if (protocol >= 475 && protocol < 554) handshake(version.getCodec());
         }
     }
 

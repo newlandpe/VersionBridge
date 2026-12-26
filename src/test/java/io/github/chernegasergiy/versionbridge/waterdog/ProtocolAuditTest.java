@@ -59,7 +59,7 @@ import org.cloudburstmc.protocol.common.util.VarInts;
  */
 public final class ProtocolAuditTest {
     private static final int[] PROTOCOLS = {
-            527, 554, 582, 589, 649, 671, 685, 712, 748, 766, 776, 786, 800, 1001, 2168, 2193, 2225
+            475, 486, 503, 527, 554, 582, 589, 649, 671, 685, 712, 748, 766, 776, 786, 800, 1001, 2168, 2193, 2225
     };
     private static final Set<Class<? extends BedrockPacket>> SKIP = Set.of(
             UnknownPacket.class,

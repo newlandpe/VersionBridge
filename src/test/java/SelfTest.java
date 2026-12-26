@@ -10,6 +10,9 @@ import org.cloudburstmc.protocol.bedrock.codec.v2168.Bedrock_v2168;
 import org.cloudburstmc.protocol.bedrock.codec.v2193.Bedrock_v2193;
 import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225;
 import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
+import org.cloudburstmc.protocol.bedrock.codec.v475.Bedrock_v475;
+import org.cloudburstmc.protocol.bedrock.codec.v486.Bedrock_v486;
+import org.cloudburstmc.protocol.bedrock.codec.v503.Bedrock_v503;
 import org.cloudburstmc.protocol.bedrock.codec.v527.Bedrock_v527;
 import org.cloudburstmc.protocol.bedrock.codec.v554.Bedrock_v554;
 import org.cloudburstmc.protocol.bedrock.codec.v575.Bedrock_v575;
@@ -31,6 +34,7 @@ public class SelfTest {
 
     public static void main(String[] args) {
         for (BedrockCodec client : new BedrockCodec[]{
+                Bedrock_v475.CODEC, Bedrock_v486.CODEC, Bedrock_v503.CODEC,
                 Bedrock_v527.CODEC, Bedrock_v554.CODEC, Bedrock_v575.CODEC,
                 Bedrock_v582.CODEC, Bedrock_v589.CODEC, Bedrock_v671.CODEC,
                 Bedrock_v766.CODEC, Bedrock_v776.CODEC, Bedrock_v800.CODEC,
@@ -76,7 +80,8 @@ public class SelfTest {
         chunkRemap();
         chunkBiomeRemap();
         chunkLegacySignRemap();
-        check(Bedrock_v671.CODEC, "unsupported path is empty", Versions.defaults().path(503, 2259).isEmpty());
+        chunkDowngradeV9ToV8();
+        check(Bedrock_v671.CODEC, "unsupported path is empty", Versions.defaults().path(465, 2259).isEmpty());
         System.exit(failures == 0 ? 0 : 1);
     }
 
@@ -244,6 +249,26 @@ public class SelfTest {
                         && readSign.getBoolean("IgnoreLighting")
                         && "Chest".equals(readChest.getString("id"))
                         && !out.isReadable());
+        data.release();
+        out.release();
+    }
+
+    static void chunkDowngradeV9ToV8() {
+        int air = (int) 3690217760L;
+        var mapping = BlockMapping.forProtocol(475);
+        var data = ByteBufAllocator.DEFAULT.buffer();
+        // v9 subchunk: version=9, storages=1, yIndex=-4, 0-bit air hash + trailing byte 77
+        data.writeByte(9).writeByte(1).writeByte(-4).writeByte(1);
+        VarInts.writeInt(data, air);
+        data.writeByte(77);
+        var out = ChunkRewriter.rewriteChunk(data, 1, 0, mapping, null, false, true);
+        int version = out.readUnsignedByte();
+        int storages = out.readUnsignedByte();
+        int header = out.readUnsignedByte();
+        int id = VarInts.readInt(out);
+        check(Bedrock_v475.CODEC, "v9 downgraded to v8 without yIndex",
+                version == 8 && storages == 1 && header == 1
+                        && id == mapping.toClient(air) && out.readByte() == 77 && !out.isReadable());
         data.release();
         out.release();
     }

@@ -51,7 +51,7 @@ public class AllVersionsTest {
         int checked = 0;
         for (ProtocolVersion version : ProtocolVersion.values()) {
             int protocol = version.getProtocol();
-            if (protocol < 527 || protocol > 2225) continue;
+            if (protocol < 475 || protocol > 2225) continue;
             checked++;
             try {
                 login(version, keys);
