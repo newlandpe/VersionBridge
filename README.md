@@ -41,3 +41,7 @@ CloudburstMC codecs translate field formats, while `ProtocolStep` implementation
 - An unknown item appears as an empty slot, and recipes that use it are skipped. Unknown entities are not created.
 - Packets that cannot be decoded or encoded are dropped with a warning in the log.
 - Tests check translation across all 49 `ProtocolVersion` entries (`475–2225`); live gameplay should still be checked with real clients.
+
+## License
+
+This project is licensed under the CSSM Unlimited License v2.0 (CSSM-ULv2). Please note that this is a custom license. See the [LICENSE](LICENSE) file for details.
