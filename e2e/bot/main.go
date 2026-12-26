@@ -93,6 +93,7 @@ func main() {
 	chatAcknowledged := false
 	dropSent := false
 	dropAcknowledged := false
+	var inventory []protocol.ItemInstance
 	breakSent := false
 	breakAcknowledged := false
 	chestSent := false
@@ -107,6 +108,9 @@ loop:
 				log.Fatalf("disconnected: %v", r.err)
 			}
 			seen[r.name]++
+			if content, ok := r.packet.(*packet.InventoryContent); ok && content.WindowID == protocol.WindowIDInventory {
+				inventory = content.Content
+			}
 			if opened, ok := r.packet.(*packet.ContainerOpen); ok && !chestCloseSent {
 				if err := conn.WritePacket(&packet.ContainerClose{WindowID: opened.WindowID}); err != nil {
 					log.Fatalf("send chest close: %v", err)
@@ -126,9 +130,33 @@ loop:
 					if conn.GameData().EntityRuntimeID == 0 {
 						log.Fatal("server supplied no player runtime ID for drop test")
 					}
-					if err := conn.WritePacket(&packet.PlayerAction{
-						EntityRuntimeID: conn.GameData().EntityRuntimeID,
-						ActionType:      protocol.PlayerActionDropItem,
+					slot, item, ok := firstNonEmptyItem(inventory)
+					if !ok {
+						log.Fatal("server supplied no inventory item for drop test")
+					}
+					dropped := item
+					dropped.Stack.Count = 1
+					remaining := item
+					remaining.Stack.Count--
+					if remaining.Stack.Count == 0 {
+						remaining = protocol.ItemInstance{}
+					}
+					if err := conn.WritePacket(&packet.InventoryTransaction{
+						TransactionData: &protocol.NormalTransactionData{},
+						Actions: []protocol.InventoryAction{
+							{
+								SourceType:    protocol.InventoryActionSourceContainer,
+								WindowID:      0,
+								InventorySlot: uint32(slot),
+								OldItem:       item,
+								NewItem:       remaining,
+							},
+							{
+								SourceType:    protocol.InventoryActionSourceWorld,
+								InventorySlot: 0,
+								NewItem:       dropped,
+							},
+						},
 					}); err != nil {
 						log.Fatalf("send drop action: %v", err)
 					}
@@ -144,7 +172,7 @@ loop:
 					}
 					if err := conn.WritePacket(&packet.PlayerAction{
 						EntityRuntimeID: conn.GameData().EntityRuntimeID,
-						ActionType:      protocol.PlayerActionCreativePlayerDestroyBlock,
+						ActionType:      protocol.PlayerActionPredictDestroyBlock,
 						BlockPosition:   pos,
 						BlockFace:       1,
 					}); err != nil {
@@ -161,7 +189,7 @@ loop:
 						log.Fatalf("invalid scenario chest position in %q", text.Message)
 					}
 					chestPos := breakPos
-					chestPos[0] += 2
+					chestPos[0]++
 					data := &protocol.UseItemTransactionData{
 						ActionType:    0, // UseItemActionClickBlock.
 						BlockPosition: chestPos,
@@ -247,4 +275,13 @@ func parseBlockPosition(message string) (protocol.BlockPos, bool) {
 		pos[i] = int32(value)
 	}
 	return pos, true
+}
+
+func firstNonEmptyItem(items []protocol.ItemInstance) (int, protocol.ItemInstance, bool) {
+	for slot, item := range items {
+		if item.Stack.Count > 0 {
+			return slot, item, true
+		}
+	}
+	return 0, protocol.ItemInstance{}, false
 }

@@ -53,7 +53,7 @@ class Scenario extends PluginBase implements Listener{
 			$zombie->spawnToAll();
 
 			$player->sendMessage("e2e");
-			$breakPos = $pos->add(1, 0, 0);
+			$breakPos = $pos->add(2, 0, 0);
 			$player->sendMessage("E2E_READY " . $breakPos->getX() . " " . $breakPos->getY() . " " . $breakPos->getZ());
 			$player->sendTitle("e2e");
 			$this->getLogger()->info("SCENARIO_DONE");
