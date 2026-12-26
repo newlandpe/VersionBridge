@@ -229,4 +229,5 @@ def main():
         print(f"{protocol} {release}: client={matched}/{total} exact, server={server_covered}/{len(server_palette)} (+{len(fallback_pairs)} fallback)")
 
 
-main()
+if __name__ == "__main__":
+    main()

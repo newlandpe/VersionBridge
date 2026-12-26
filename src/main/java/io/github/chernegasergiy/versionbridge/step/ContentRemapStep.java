@@ -5,11 +5,16 @@ import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.content.KnownContent;
 import io.github.chernegasergiy.versionbridge.content.KnownItems;
+import io.github.chernegasergiy.versionbridge.content.KnownEntityRuntimeIds;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.nbt.NbtType;
+import org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
 import org.cloudburstmc.protocol.bedrock.data.definitions.SimpleItemDefinition;
@@ -48,7 +53,9 @@ public final class ContentRemapStep implements ProtocolStep {
     private BlockMapping mapping;
     private KnownContent items;
     private KnownContent entities;
+    private KnownContent biomes;
     private KnownItems itemPalette;
+    private KnownEntityRuntimeIds entityRuntimeIds;
     private final java.util.Map<String, ItemDefinition> serverItems = new java.util.HashMap<>();
     private final java.util.Map<String, ItemDefinition> clientItems = new java.util.HashMap<>();
 
@@ -59,7 +66,13 @@ public final class ContentRemapStep implements ProtocolStep {
             mapping = start.isBlockNetworkIdsHashed() ? BlockMapping.forProtocol(context.clientProtocol()) : null;
             items = KnownContent.load("items", context.clientProtocol());
             entities = KnownContent.load("entities", context.clientProtocol());
+            biomes = KnownContent.load("biomes", context.clientProtocol());
+            KnownContent knownBlocks = KnownContent.load("blocks", context.clientProtocol());
             itemPalette = KnownItems.load(context.clientProtocol());
+            entityRuntimeIds = KnownEntityRuntimeIds.load(context.clientProtocol());
+            if (knownBlocks != null && start.getBlockProperties() != null) {
+                start.getBlockProperties().removeIf(property -> !knownBlocks.contains(property.getName()));
+            }
             serverItems.clear();
             clientItems.clear();
             if (start.getItemDefinitions() != null && !start.getItemDefinitions().isEmpty()) {
@@ -79,6 +92,10 @@ public final class ContentRemapStep implements ProtocolStep {
                 components.getItems().addAll(target);
                 installClientItems(target, context);
             }
+        } else if (packet instanceof AvailableEntityIdentifiersPacket identifiers) {
+            filterEntityIdentifiers(identifiers);
+        } else if (packet instanceof BiomeDefinitionListPacket definitions) {
+            filterBiomeDefinitions(definitions);
         } else if (packet instanceof InventoryContentPacket content) {
             content.getContents().replaceAll(this::toClient);
         } else if (packet instanceof InventorySlotPacket slot) {
@@ -173,20 +190,24 @@ public final class ContentRemapStep implements ProtocolStep {
     private RecipeData remapRecipe(RecipeData recipe, int clientProtocol) {
         if (recipe instanceof ShapedRecipeData shaped) {
             if (!supportsIngredients(shaped.getIngredients(), clientProtocol)) return null;
+            List<ItemDescriptorWithCount> ingredients = remapIngredients(shaped.getIngredients());
+            if (ingredients == null) return null;
             List<ItemData> results = remapResults(shaped.getResults());
             if (results == null) return null;
             RecipeUnlockingRequirement req = sanitizeRequirement(shaped.getRequirement(), clientProtocol);
             return ShapedRecipeData.of(shaped.getType(), shaped.getId(), shaped.getWidth(), shaped.getHeight(),
-                    shaped.getIngredients(), results, shaped.getUuid(), shaped.getTag(),
+                    ingredients, results, shaped.getUuid(), shaped.getTag(),
                     shaped.getPriority(), shaped.getNetId(), shaped.isAssumeSymmetry(), req);
         }
         if (recipe instanceof ShapelessRecipeData shapeless) {
             if (!supportsIngredients(shapeless.getIngredients(), clientProtocol)) return null;
+            List<ItemDescriptorWithCount> ingredients = remapIngredients(shapeless.getIngredients());
+            if (ingredients == null) return null;
             List<ItemData> results = remapResults(shapeless.getResults());
             if (results == null) return null;
             RecipeUnlockingRequirement req = sanitizeRequirement(shapeless.getRequirement(), clientProtocol);
             return ShapelessRecipeData.of(shapeless.getType(), shapeless.getId(),
-                    shapeless.getIngredients(), results, shapeless.getUuid(), shapeless.getTag(),
+                    ingredients, results, shapeless.getUuid(), shapeless.getTag(),
                     shapeless.getPriority(), shapeless.getNetId(), req);
         }
         if (recipe instanceof SmithingTransformRecipeData transform) {
@@ -198,8 +219,12 @@ public final class ContentRemapStep implements ProtocolStep {
             }
             ItemData result = remapRecipeItem(transform.getResult());
             if (result == null) return null;
-            return SmithingTransformRecipeData.of(transform.getId(), transform.getTemplate(),
-                    transform.getBase(), transform.getAddition(), result, transform.getTag(), transform.getNetId());
+            ItemDescriptorWithCount template = remapIngredient(transform.getTemplate());
+            ItemDescriptorWithCount base = remapIngredient(transform.getBase());
+            ItemDescriptorWithCount addition = remapIngredient(transform.getAddition());
+            if (template == null || base == null || addition == null) return null;
+            return SmithingTransformRecipeData.of(transform.getId(), template,
+                    base, addition, result, transform.getTag(), transform.getNetId());
         }
         if (recipe instanceof SmithingTrimRecipeData trim) {
             if (clientProtocol < 582) return null;
@@ -208,14 +233,23 @@ public final class ContentRemapStep implements ProtocolStep {
                     || !supportsDescriptor(trim.getAddition(), clientProtocol)) {
                 return null;
             }
-            return trim;
+            ItemDescriptorWithCount template = remapIngredient(trim.getTemplate());
+            ItemDescriptorWithCount base = remapIngredient(trim.getBase());
+            ItemDescriptorWithCount addition = remapIngredient(trim.getAddition());
+            if (template == null || base == null || addition == null) return null;
+            return SmithingTrimRecipeData.of(trim.getId(), template, base, addition,
+                    trim.getTag(), trim.getNetId());
         }
         if (recipe instanceof FurnaceRecipeData furnace) {
             ItemData result = remapRecipeItem(furnace.getResult());
-            if (result == null) return null;
+            ItemDefinition input = serverItems.values().stream()
+                    .filter(definition -> definition.getRuntimeId() == furnace.getInputId())
+                    .findFirst().orElse(null);
+            ItemDefinition targetInput = input == null ? null : clientItems.get(input.getIdentifier());
+            if (result == null || targetInput == null) return null;
             return furnace.hasData()
-                    ? FurnaceRecipeData.of(furnace.getInputId(), furnace.getInputData(), result, furnace.getTag())
-                    : FurnaceRecipeData.of(furnace.getInputId(), result, furnace.getTag());
+                    ? FurnaceRecipeData.of(targetInput.getRuntimeId(), furnace.getInputData(), result, furnace.getTag())
+                    : FurnaceRecipeData.of(targetInput.getRuntimeId(), result, furnace.getTag());
         }
         return recipe;
     }
@@ -252,7 +286,7 @@ public final class ContentRemapStep implements ProtocolStep {
         if (desc == null || desc instanceof InvalidDescriptor) return true;
         if (desc instanceof DefaultDescriptor defDesc) {
             ItemDefinition def = defDesc.getItemId();
-            if (def == null || def.getRuntimeId() == 0 || def.isComponentBased()) return true;
+            if (def == null || def.getRuntimeId() == 0) return true;
             String id = def.getIdentifier();
             return items == null || id == null || "unknown".equals(id) || items.contains(id);
         }
@@ -263,6 +297,29 @@ public final class ContentRemapStep implements ProtocolStep {
             return clientProtocol >= 575;
         }
         return false;
+    }
+
+    private List<ItemDescriptorWithCount> remapIngredients(List<ItemDescriptorWithCount> ingredients) {
+        List<ItemDescriptorWithCount> mapped = new ArrayList<>(ingredients.size());
+        for (ItemDescriptorWithCount ingredient : ingredients) {
+            ItemDescriptorWithCount next = remapIngredient(ingredient);
+            if (next == null) return null;
+            mapped.add(next);
+        }
+        return mapped;
+    }
+
+    private ItemDescriptorWithCount remapIngredient(ItemDescriptorWithCount ingredient) {
+        if (ingredient == null || !(ingredient.getDescriptor() instanceof DefaultDescriptor descriptor)) {
+            return ingredient;
+        }
+        ItemDefinition source = descriptor.getItemId();
+        if (source == null || source.getRuntimeId() == 0 || source.getIdentifier() == null) return ingredient;
+        ItemDefinition target = clientItems.get(source.getIdentifier());
+        if (target == null) return null;
+        return new ItemDescriptorWithCount(
+                new DefaultDescriptor(target, descriptor.getAuxValue(), descriptor.getIdentifier()),
+                ingredient.getCount());
     }
 
     private RecipeUnlockingRequirement sanitizeRequirement(RecipeUnlockingRequirement req, int clientProtocol) {
@@ -300,8 +357,7 @@ public final class ContentRemapStep implements ProtocolStep {
             return item;
         }
         String identifier = item.getDefinition().getIdentifier();
-        if (items != null && !item.getDefinition().isComponentBased()
-                && !items.contains(identifier)) {
+        if (items != null && !items.contains(identifier)) {
             return ItemData.AIR;
         }
         ItemDefinition targetDefinition = clientItems.get(identifier);
@@ -318,8 +374,9 @@ public final class ContentRemapStep implements ProtocolStep {
     private ItemData toServer(ItemData item) {
         if (item == null || item.getDefinition() == null) return item;
         ItemDefinition serverDefinition = serverItems.get(item.getDefinition().getIdentifier());
-        if (serverDefinition == null && items != null && !item.getDefinition().isComponentBased()
-                && !items.contains(item.getDefinition().getIdentifier())) return ItemData.AIR;
+        if (serverDefinition == null && items != null && !items.contains(item.getDefinition().getIdentifier())) {
+            return ItemData.AIR;
+        }
         if (serverDefinition != null && serverDefinition.getRuntimeId() != item.getDefinition().getRuntimeId()) {
             item = item.toBuilder().definition(serverDefinition).build();
         }
@@ -328,18 +385,17 @@ public final class ContentRemapStep implements ProtocolStep {
     }
 
     private void installServerItems(List<ItemDefinition> definitions, TranslationContext context) {
-        serverItems.clear();
         for (ItemDefinition definition : definitions) {
             if (definition.getIdentifier() != null) serverItems.put(definition.getIdentifier(), definition);
         }
-        context.serverItemDefinitions(definitions);
+        context.serverItemDefinitions(new ArrayList<>(serverItems.values()));
     }
 
     private List<ItemDefinition> mapItemDefinitions(List<ItemDefinition> definitions) {
         List<ItemDefinition> target = new ArrayList<>(definitions.size());
         for (ItemDefinition definition : definitions) {
             String identifier = definition.getIdentifier();
-            if (identifier == null || (items != null && !definition.isComponentBased() && !items.contains(identifier))) {
+            if (identifier == null || (items != null && !items.contains(identifier))) {
                 continue;
             }
             Integer runtimeId = itemPalette == null ? null : itemPalette.runtimeId(identifier);
@@ -354,7 +410,46 @@ public final class ContentRemapStep implements ProtocolStep {
     }
 
     private void installClientItems(List<ItemDefinition> definitions, TranslationContext context) {
-        context.clientItemDefinitions(definitions);
+        context.clientItemDefinitions(new ArrayList<>(clientItems.values()));
+    }
+
+    private void filterEntityIdentifiers(AvailableEntityIdentifiersPacket packet) {
+        if (entities == null || packet.getIdentifiers() == null
+                || !packet.getIdentifiers().containsKey("idlist", NbtType.LIST)) return;
+        NbtMap identifiers = packet.getIdentifiers();
+        List<NbtMap> known = new ArrayList<>();
+        for (NbtMap entry : identifiers.getList("idlist", NbtType.COMPOUND)) {
+            if (entities.contains(entry.getString("id"))) {
+                Integer runtimeId = entityRuntimeIds == null ? null : entityRuntimeIds.runtimeId(entry.getString("id"));
+                known.add(runtimeId == null ? entry : entry.toBuilder().putInt("rid", runtimeId).build());
+            }
+        }
+        packet.setIdentifiers(identifiers.toBuilder()
+                .putList("idlist", NbtType.COMPOUND, known).build());
+    }
+
+    private void filterBiomeDefinitions(BiomeDefinitionListPacket packet) {
+        if (biomes == null) return;
+        if (packet.getDefinitions() != null) {
+            NbtMap definitions = packet.getDefinitions();
+            var builder = NbtMap.builder();
+            definitions.forEach((name, value) -> {
+                if (knownBiome(name)) builder.put(name, value);
+            });
+            packet.setDefinitions(builder.build());
+        }
+        if (packet.getBiomes() != null) {
+            Map<String, org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitionData> definitions =
+                    new HashMap<>(packet.getBiomes().getDefinitions());
+            definitions.keySet().removeIf(name -> !knownBiome(name));
+            packet.setBiomes(new BiomeDefinitions(definitions));
+        }
+    }
+
+    private boolean knownBiome(String name) {
+        if (biomes.contains(name)) return true;
+        int namespace = name.indexOf(':');
+        return namespace >= 0 && biomes.contains(name.substring(namespace + 1));
     }
 
     private static ItemData withBlock(ItemData item, UnaryOperator<Integer> map) {

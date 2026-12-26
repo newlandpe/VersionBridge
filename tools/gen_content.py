@@ -48,6 +48,15 @@ def save_item_ids(protocol, items):
     print(protocol, "item runtime IDs", len(items))
 
 
+def save_entity_ids(protocol, entities):
+    directory = ROOT / "entity-runtime-ids"
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = "".join(f"{entity['name']}\t{entity['id']}\n"
+                      for entity in sorted(entities, key=lambda entity: entity["name"]))
+    (directory / f"{protocol}.txt.gz").write_bytes(gzip.compress(payload.encode(), mtime=0))
+    print(protocol, "entity runtime IDs", len(entities))
+
+
 releases = set(json.loads(urllib.request.urlopen(VERSIONS_URL).read())["release"]["builds"])
 missing = set(PALETTE_BUILDS.values()) - releases
 if missing:
@@ -56,6 +65,9 @@ if missing:
 for protocol, build in PALETTE_BUILDS.items():
     items = fetch_json(build, "items")["items"]
     entities = fetch_json(build, "entities")["entities"]
+    biomes = fetch_json(build, "biomes")["biomes"]
     save_names("items", protocol, (item["name"] for item in items))
     save_names("entities", protocol, (entity["name"] for entity in entities))
+    save_names("biomes", protocol, (biome["name"] for biome in biomes))
     save_item_ids(protocol, items)
+    save_entity_ids(protocol, entities)

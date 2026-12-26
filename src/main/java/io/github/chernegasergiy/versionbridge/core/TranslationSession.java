@@ -97,6 +97,23 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 // Log names only: Login content contains player tokens.
                 logger.accept((toClient ? "S->C " : "C->S ") + packet.getClass().getSimpleName()
                         + " => " + packets.stream().map(p -> p.getClass().getSimpleName()).toList());
+                for (BedrockPacket translated : packets) {
+                    if (translated instanceof StartGamePacket start) {
+                        logger.accept("[VersionBridge] StartGame target details: hashed="
+                                + start.isBlockNetworkIdsHashed() + ", blocks="
+                                + (start.getBlockPalette() == null ? -1 : start.getBlockPalette().size())
+                                + ", blockProperties=" + (start.getBlockProperties() == null ? -1 : start.getBlockProperties().size())
+                                + ", items=" + (start.getItemDefinitions() == null ? -1 : start.getItemDefinitions().size())
+                                + ", gamerules=" + (start.getGamerules() == null ? -1 : start.getGamerules().size())
+                                + ", experiments=" + (start.getExperiments() == null ? -1 : start.getExperiments().size())
+                                + ", dimension=" + start.getDimensionId() + ", generator=" + start.getGeneratorId()
+                                + ", movement=" + start.getAuthoritativeMovementMode()
+                                + ", clientSideGeneration=" + start.isClientSideGenerationEnabled()
+                                + ", checksum=" + start.getBlockRegistryChecksum()
+                                + ", blockPropertyNames=" + (start.getBlockProperties() == null ? "null"
+                                : start.getBlockProperties().stream().map(p -> p.getName()).toList()));
+                    }
+                }
             }
             for (BedrockPacket p : packets) {
                 BedrockPacketWrapper written = write(p, toClient, sender, target, alloc);

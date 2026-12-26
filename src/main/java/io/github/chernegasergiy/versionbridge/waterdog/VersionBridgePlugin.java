@@ -1,6 +1,7 @@
 package io.github.chernegasergiy.versionbridge.waterdog;
 
 import dev.waterdog.waterdogpe.event.defaults.ServerConnectedEvent;
+import dev.waterdog.waterdogpe.event.defaults.DispatchCommandEvent;
 import dev.waterdog.waterdogpe.network.connection.client.BedrockClientConnection;
 import dev.waterdog.waterdogpe.network.connection.codec.packet.BedrockPacketCodec;
 import dev.waterdog.waterdogpe.network.protocol.ProtocolVersion;
@@ -11,13 +12,36 @@ import dev.waterdog.waterdogpe.player.ProxiedPlayer;
 import dev.waterdog.waterdogpe.plugin.Plugin;
 import io.github.chernegasergiy.versionbridge.core.TranslationSession;
 import io.github.chernegasergiy.versionbridge.core.Versions;
+import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginData;
+import org.cloudburstmc.protocol.bedrock.data.command.CommandOriginType;
+import org.cloudburstmc.protocol.bedrock.packet.CommandRequestPacket;
+import java.util.UUID;
 
 public final class VersionBridgePlugin extends Plugin {
     @Override
     public void onEnable() {
         wrapServers();
         getProxy().getEventManager().subscribe(ServerConnectedEvent.class, this::onConnected);
+        // Pre-create this EventManager entry; proxy commands arrive on network threads.
+        getProxy().getEventManager().subscribe(DispatchCommandEvent.class, this::onDispatchCommand);
         getLogger().info("VersionBridge: клієнти 1.19.0–1.26.60 -> сервери 1.26.70");
+    }
+
+    private void onDispatchCommand(DispatchCommandEvent event) {
+        if (event.getResolvedCommand() != null || !(event.getSender() instanceof ProxiedPlayer player)) return;
+        var downstream = player.getDownstreamConnection();
+        if (downstream == null || !downstream.isConnected()) return;
+
+        StringBuilder command = new StringBuilder("/").append(event.getAlias());
+        for (String argument : event.getArgs()) command.append(' ').append(argument);
+        CommandRequestPacket packet = new CommandRequestPacket();
+        packet.setCommand(command.toString());
+        packet.setCommandOriginData(new CommandOriginData(CommandOriginType.PLAYER,
+                UUID.randomUUID(), "", 0));
+        packet.setInternal(false);
+        packet.setVersion(0);
+        downstream.sendPacket(packet);
+        event.setConsumeState(DispatchCommandEvent.ConsumeState.CONSUME);
     }
 
     /** Replace servers from config.yml with ones that support RakNet 11 for older clients. */

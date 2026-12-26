@@ -66,9 +66,10 @@ public class AllVersionsTest {
         }
         try {
             itemRuntimeIds();
+            startupRegistries();
         } catch (Throwable e) {
             failures++;
-            System.out.println("FAIL item runtime ID mapping " + e);
+            System.out.println("FAIL startup registry remapping " + e);
             e.printStackTrace(System.out);
         }
         System.out.println("Checked " + checked + " protocol entries, failures=" + failures);
@@ -136,8 +137,11 @@ public class AllVersionsTest {
         sendClient(session, start).forEach(BedrockPacketWrapper::release);
 
         var serverStone = new SimpleItemDefinition("minecraft:stone", 99, ItemVersion.LEGACY, false, NbtMap.EMPTY);
+        var newerComponentItem = new SimpleItemDefinition(
+                "minecraft:new_component_item", 100, ItemVersion.DATA_DRIVEN, true, NbtMap.EMPTY);
         var itemComponents = new ItemComponentPacket();
         itemComponents.getItems().add(serverStone);
+        itemComponents.getItems().add(newerComponentItem);
         var definitions = sendClient(session, itemComponents);
         require(definitions.size() == 2, "StartGame + ItemComponent не пройшли зіставлення runtime ID");
         var decodedStart = (StartGamePacket) decodeClient(clientCodec, definitions.get(0));
@@ -155,6 +159,74 @@ public class AllVersionsTest {
         require(decodedInventory.getContents().get(0).getDefinition().getRuntimeId() == 1,
                 "інвентар не зіставив runtime ID за identifier");
         inventory.forEach(BedrockPacketWrapper::release);
+
+        var recipeItem = ItemData.builder().definition(serverStone).count(1).build();
+        var recipe = new CraftingDataPacket();
+        recipe.getShapedData().add(ShapedRecipeData.of(CraftingDataType.SHAPED, "runtime_id_test", 1, 1,
+                List.of(new ItemDescriptorWithCount(
+                        new DefaultDescriptor(serverStone, 0, "minecraft:stone"), 1)),
+                List.of(recipeItem), UUID.randomUUID(), "crafting_table", 0, 1, false,
+                RecipeUnlockingRequirement.INVALID));
+        var recipeOut = sendClient(session, recipe);
+        require(recipeOut.size() == 1, "CraftingData зник під час зіставлення runtime ID");
+        var decodedRecipe = (CraftingDataPacket) decodeClient(clientCodec, recipeOut.get(0));
+        var decodedShaped = (ShapedRecipeData) decodedRecipe.getCraftingData().get(0);
+        var decodedIngredient = (DefaultDescriptor) decodedShaped.getIngredients().get(0).getDescriptor();
+        require(decodedIngredient.getItemId().getRuntimeId() == 1,
+                "інгредієнт рецепта зберіг серверний runtime ID замість клієнтського");
+        recipeOut.forEach(BedrockPacketWrapper::release);
+    }
+
+    static void startupRegistries() {
+        var clientCodec = ProtocolVersion.MINECRAFT_PE_1_19_80.getCodec();
+        var serverCodec = ProtocolVersion.MINECRAFT_PE_1_26_70.getCodec();
+        var session = new TranslationSession(clientCodec, serverCodec,
+                Versions.steps(582, 2259).orElseThrow(), ignored -> {});
+        var start = fill(new StartGamePacket());
+        start.setBlockNetworkIdsHashed(true);
+        start.getBlockProperties().add(new org.cloudburstmc.protocol.bedrock.data.BlockPropertyData(
+                "minecraft:calcite", NbtMap.EMPTY));
+        start.getBlockProperties().add(new org.cloudburstmc.protocol.bedrock.data.BlockPropertyData(
+                "minecraft:black_concrete_double_slab", NbtMap.EMPTY));
+        require(sendClient(session, start).isEmpty(), "StartGame не очікує item definitions");
+        var released = sendClient(session, new ItemComponentPacket());
+        require(released.size() == 2, "StartGame не вийшов після ItemComponent");
+        var decodedStart = (StartGamePacket) decodeClient(clientCodec, released.get(0));
+        require(decodedStart.getBlockProperties().stream().map(p -> p.getName()).toList()
+                        .equals(List.of("minecraft:calcite")),
+                "StartGame містить blockProperties, яких немає в 1.19.80");
+        released.forEach(BedrockPacketWrapper::release);
+
+        var entities = new AvailableEntityIdentifiersPacket();
+        Integer pigRuntimeId = io.github.chernegasergiy.versionbridge.content.KnownEntityRuntimeIds.load(582)
+                .runtimeId("minecraft:pig");
+        require(pigRuntimeId != null, "немає runtime ID свині для 1.19.80");
+        var knownEntity = NbtMap.builder().putString("id", "minecraft:pig").putInt("rid", 999).build();
+        var newEntity = NbtMap.builder().putString("id", "minecraft:copper_golem").build();
+        entities.setIdentifiers(NbtMap.builder()
+                .putList("idlist", org.cloudburstmc.nbt.NbtType.COMPOUND, List.of(knownEntity, newEntity)).build());
+        var entityOut = sendClient(session, entities);
+        require(entityOut.size() == 1, "AvailableEntityIdentifiers відкинуто");
+        var decodedEntities = (AvailableEntityIdentifiersPacket) decodeClient(clientCodec, entityOut.get(0));
+        var idList = decodedEntities.getIdentifiers().getList("idlist", org.cloudburstmc.nbt.NbtType.COMPOUND);
+        require(idList.size() == 1 && "minecraft:pig".equals(idList.get(0).getString("id")),
+                "реєстр сутностей не відфільтровано для 1.19.80");
+        require(idList.get(0).getInt("rid") == pigRuntimeId,
+                "entity runtime ID не зіставлено для 1.19.80");
+        entityOut.forEach(BedrockPacketWrapper::release);
+
+        var biome = new org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitionData(
+                1, 0.5f, 0.5f, 0.1f, 0.2f, 0.3f, java.awt.Color.BLUE, true, List.of(), null);
+        var biomes = new BiomeDefinitionListPacket();
+        biomes.setBiomes(new org.cloudburstmc.protocol.bedrock.data.biome.BiomeDefinitions(
+                Map.of("minecraft:plains", biome, "minecraft:cherry_grove", biome)));
+        var biomeOut = sendClient(session, biomes);
+        require(biomeOut.size() == 1, "BiomeDefinitionList відкинуто");
+        var decodedBiomes = (BiomeDefinitionListPacket) decodeClient(clientCodec, biomeOut.get(0));
+        require(decodedBiomes.getDefinitions().containsKey("minecraft:plains")
+                        && !decodedBiomes.getDefinitions().containsKey("minecraft:cherry_grove"),
+                "реєстр біомів не відфільтровано для 1.19.80");
+        biomeOut.forEach(BedrockPacketWrapper::release);
     }
 
     static void packets(ProtocolVersion version) {
