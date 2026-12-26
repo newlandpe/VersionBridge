@@ -1,7 +1,8 @@
 package io.github.chernegasergiy.versionbridge.waterdog;
 
-import dev.waterdog.waterdogpe.event.defaults.ServerConnectedEvent;
-import dev.waterdog.waterdogpe.event.defaults.DispatchCommandEvent;
+import dev.waterdog.waterdogpe.event.Event;
+import dev.waterdog.waterdogpe.event.EventManager;
+import dev.waterdog.waterdogpe.event.defaults.*;
 import dev.waterdog.waterdogpe.network.connection.client.BedrockClientConnection;
 import dev.waterdog.waterdogpe.network.connection.codec.packet.BedrockPacketCodec;
 import dev.waterdog.waterdogpe.network.protocol.ProtocolVersion;
@@ -21,10 +22,50 @@ public final class VersionBridgePlugin extends Plugin {
     @Override
     public void onEnable() {
         wrapServers();
+        prewarmEventManager();
         getProxy().getEventManager().subscribe(ServerConnectedEvent.class, this::onConnected);
-        // Pre-create this EventManager entry; proxy commands arrive on network threads.
         getProxy().getEventManager().subscribe(DispatchCommandEvent.class, this::onDispatchCommand);
         getLogger().info("VersionBridge: clients 1.18.0-1.26.60 -> servers 1.26.70");
+    }
+
+    /**
+     * WaterdogPE's EventManager stores handlers in a non-thread-safe fastutil Object2ObjectOpenHashMap
+     * populated lazily via computeIfAbsent from Netty worker threads. Pre-registering all built-in
+     * concrete events on the main thread prevents concurrent rehash corruption during transfers/chat.
+     */
+    private void prewarmEventManager() {
+        EventManager events = getProxy().getEventManager();
+        prewarm(events, DispatchCommandEvent.class);
+        prewarm(events, FastTransferRequestEvent.class);
+        prewarm(events, IncompatibleProtocolEvent.class);
+        prewarm(events, InitialServerConnectedEvent.class);
+        prewarm(events, InitialServerDeterminedEvent.class);
+        prewarm(events, NetherNetProbeEvent.class);
+        prewarm(events, NetherNetSignalingEvent.class);
+        prewarm(events, NetworkRegisterEvent.class);
+        prewarm(events, PlayerAuthenticatedEvent.class);
+        prewarm(events, PlayerChatEvent.class);
+        prewarm(events, PlayerDisconnectedEvent.class);
+        prewarm(events, PlayerLoginEvent.class);
+        prewarm(events, PlayerPermissionCheckEvent.class);
+        prewarm(events, PlayerResourcePackApplyEvent.class);
+        prewarm(events, PlayerResourcePackInfoSendEvent.class);
+        prewarm(events, PostTransferCompleteEvent.class);
+        prewarm(events, PreClientDataSetEvent.class);
+        prewarm(events, ProxyPingEvent.class);
+        prewarm(events, ProxyQueryEvent.class);
+        prewarm(events, ProxyStartEvent.class);
+        prewarm(events, ResourcePacksRebuildEvent.class);
+        prewarm(events, ServerConnectedEvent.class);
+        prewarm(events, ServerPreConnectEvent.class);
+        prewarm(events, ServerTransferEvent.class);
+        prewarm(events, ServerTransferFailedEvent.class);
+        prewarm(events, ServerTransferRequestEvent.class);
+        prewarm(events, TransferCompleteEvent.class);
+    }
+
+    private static <T extends Event> void prewarm(EventManager events, Class<T> eventClass) {
+        events.subscribe(eventClass, ignored -> {});
     }
 
     private void onDispatchCommand(DispatchCommandEvent event) {
