@@ -59,7 +59,8 @@ public final class ItemRenames {
             while ((line = reader.readLine()) != null) {
                 String[] parts = line.split("\t");
                 Alias alias = new Alias(parts[1], Integer.parseInt(parts[2]));
-                toClient.put(parts[0], alias);
+                // The first line of a server name is its canonical legacy form.
+                toClient.putIfAbsent(parts[0], alias);
                 toServer.put(alias, parts[0]);
             }
         } catch (IOException e) {

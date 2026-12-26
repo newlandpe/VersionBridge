@@ -66,9 +66,10 @@ def main():
                     continue
                 if new in aliases:
                     conflicts += 1
-                    continue
-                aliases[new] = (old, meta if split else -1)
-        payload = "".join(f"{new}\t{old}\t{meta}\n" for new, (old, meta) in sorted(aliases.items()))
+                # The first one is shown to the client; all of them map back to the server name.
+                aliases.setdefault(new, []).append((old, meta if split else -1))
+        payload = "".join(f"{new}\t{old}\t{meta}\n"
+                          for new, olds in sorted(aliases.items()) for old, meta in olds)
         (output / f"{protocol}.txt.gz").write_bytes(gzip.compress(payload.encode(), mtime=0))
         print(protocol, "item renames", len(aliases), "ambiguous", conflicts)
 

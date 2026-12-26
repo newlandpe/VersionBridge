@@ -40,6 +40,11 @@ public class SelfTest {
                 || !"minecraft:orange_wool".equals(renames.splitToServer("minecraft:wool", 1))) {
             throw new AssertionError("item rename round trip failed for orange_wool");
         }
+        if (renames.toClient("minecraft:spruce_log").meta() != 1
+                || !"minecraft:spruce_log".equals(renames.splitToServer("minecraft:log", 1))
+                || !"minecraft:spruce_log".equals(renames.splitToServer("minecraft:log", 5))) {
+            throw new AssertionError("legacy meta variants must map back to the server item");
+        }
         var offer = org.cloudburstmc.nbt.NbtMap.builder()
                 .putString("Name", "minecraft:orange_wool").putByte("Count", (byte) 1).build();
         var legacy = io.github.chernegasergiy.versionbridge.step.ContentRemapStep.toLegacyTradeItem(offer, renames);
