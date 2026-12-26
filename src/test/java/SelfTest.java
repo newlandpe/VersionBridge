@@ -45,6 +45,12 @@ public class SelfTest {
                 || !"minecraft:spruce_log".equals(renames.splitToServer("minecraft:log", 5))) {
             throw new AssertionError("legacy meta variants must map back to the server item");
         }
+        for (String missing : new String[]{"pale_oak_boat", "cherry_boat", "bamboo_raft", "piglin_head",
+                "sulfur_cube_bucket"}) {
+            if (renames.toClient("minecraft:" + missing) != null) {
+                throw new AssertionError("1.19 client must not receive a legacy alias for " + missing);
+            }
+        }
         var offer = org.cloudburstmc.nbt.NbtMap.builder()
                 .putString("Name", "minecraft:orange_wool").putByte("Count", (byte) 1).build();
         var legacy = io.github.chernegasergiy.versionbridge.step.ContentRemapStep.toLegacyTradeItem(offer, renames);

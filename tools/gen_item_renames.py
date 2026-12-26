@@ -15,6 +15,12 @@ COMMIT = "51bb806a0feb0eae2b52a49d116b4719e19632db"
 URL = f"https://codeload.github.com/axolotl-pm/BedrockItemUpgradeSchema/tar.gz/{COMMIT}"
 ROOT = pathlib.Path(__file__).parent.parent / "src/main/resources/content"
 SERVER_PROTOCOL = 2259
+# Added in the same releases that split their legacy item, so palettes alone cannot date them.
+INTRODUCED = {
+    "minecraft:bamboo_raft": 575, "minecraft:bamboo_chest_raft": 575,
+    "minecraft:cherry_boat": 575, "minecraft:cherry_chest_boat": 575,
+    "minecraft:piglin_head": 589,
+}
 
 
 def load_schemas():
@@ -41,6 +47,13 @@ def palette(protocol, kind="items"):
     return set(gzip.decompress((ROOT / kind / f"{protocol}.txt.gz").read_bytes()).decode().split())
 
 
+def split_release(schemas, first_seen, old, metas):
+    """Most items of a split family appear together: that release is when the legacy item was split."""
+    seen = [first_seen[new] for new, split in (upgrade(schemas, old, meta) for meta in metas)
+            if split and new in first_seen]
+    return max(set(seen), key=lambda protocol: (seen.count(protocol), protocol), default=0)
+
+
 def main():
     schemas = load_schemas()
     metas = {}
@@ -49,6 +62,12 @@ def main():
             metas.setdefault(name, {0}).update(int(value) for value in values)
 
     server = palette(SERVER_PROTOCOL)
+    protocols = sorted(int(p.name.split(".")[0]) for p in (ROOT / "items").glob("*.txt.gz"))
+    palettes = {protocol: palette(protocol) for protocol in protocols}
+    first_seen = {}
+    for protocol in protocols:
+        for name in palettes[protocol]:
+            first_seen.setdefault(name, protocol)
     server_entities = palette(SERVER_PROTOCOL, "entities")
     output = ROOT / "item-renames"
     output.mkdir(parents=True, exist_ok=True)
@@ -64,6 +83,10 @@ def main():
                 new, split = upgrade(schemas, old, meta)
                 if new == old or new not in server or new in client or new in missing_eggs:
                     continue
+                if split:
+                    # A legacy meta only stands for items that existed when the legacy item was split.
+                    if first_seen[new] > split_release(schemas, first_seen, old, metas.get(old, {0})) or protocol < INTRODUCED.get(new, 0):
+                        continue
                 if new in aliases:
                     conflicts += 1
                 # The first one is shown to the client; all of them map back to the server name.
