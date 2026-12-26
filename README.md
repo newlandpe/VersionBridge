@@ -25,8 +25,10 @@ CloudburstMC codecs translate field formats, while `ProtocolStep` implementation
 - `V786ToV800`: for clients at or below `1.21.70`, converts `BiomeDefinitionList` to NBT `definitions`.
 - `V1001ToV2168`: for clients at or below `1.26.30`, converts `PlayerList`/`SetScore` from packet-level actions to per-entry actions and combines `CraftingData` into a shared `craftingData` list.
 - `V2225ToV2259`: checks `blockNetworkIdsHashed`, registers the item dictionary by ID and name, fills required `LoginPacket` fields (`ProfileHash` and other `ClientData` fields), and converts `ChatPacket` to `TextPacket`.
-- `BlockRemapStep`: translates chunks, subchunks, `UpdateBlock`, `UpdateSubChunkBlocks`, block-related `LevelEvent` packets (break and hit particles), and `LevelSoundEvent` packets.
-- `ContentRemapStep`: filters unknown items and entities, translates `CreativeItemGroup` icons, and filters/translates `CraftingDataPacket` recipes.
+- `V527ToV534`: converts `UpdateAbilities` to `AdventureSettings` for `1.19.0` (including build/mine/container/operator/flight permissions).
+- `BlockRemapStep`: translates chunks (including 3D biome palettes using `content/biome-ids/`), subchunks, `UpdateBlock`, `UpdateSubChunkBlocks`, block-related `LevelEvent` packets (break and hit particles), and `LevelSoundEvent` packets.
+- `ContentRemapStep`: filters unknown items, entities (tracking and suppressing follow-up packets for hidden entities), and villager trades; translates `CreativeItemGroup` icons, `CraftingDataPacket` recipes, potion/container mixes, and material reducers; converts `FrontText` signs for clients before `1.20.0`.
+- `EntityDataSanitizer`: automatically strips `EntityDataMap` keys and `EntityFlag` bits not registered in the target client codec helper.
 - `tools/gen_mappings.py` generates block tables in `resources/blocks/` from `axolotl-pm/BedrockData` and `BedrockBlockUpgradeSchema` (`1.26.70`). It also finds the closest matching state for server `addedProperties` introduced in `1.26.50–1.26.70` (stairs, fences, repeaters, scaffolding, and others). Exact matches are written first, so `toServer()` always returns the canonical server state.
 
 ## Limitations
