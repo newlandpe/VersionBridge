@@ -128,6 +128,12 @@ public final class BlockRemapStep implements ProtocolStep {
             if (packet instanceof InventoryTransactionPacket transaction && transaction.getBlockDefinition() != null) {
                 transaction.setBlockDefinition(toServer(transaction.getBlockDefinition()));
             }
+            if (packet instanceof LevelSoundEventPacket sound
+                    && sound.getExtraData() != -1
+                    && sound.getSound() != null
+                    && BLOCK_SOUND_EVENTS.contains(sound.getSound())) {
+                sound.setExtraData(mapping.toServer(sound.getExtraData()));
+            }
         }
         out.accept(packet);
     }

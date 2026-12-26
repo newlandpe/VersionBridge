@@ -4,6 +4,7 @@ import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.step.BlockRemapStep;
 import io.github.chernegasergiy.versionbridge.step.CodecOnlyStep;
 import io.github.chernegasergiy.versionbridge.step.ContentRemapStep;
+import io.github.chernegasergiy.versionbridge.step.PacketNormalizer;
 import io.github.chernegasergiy.versionbridge.step.V1001ToV2168;
 import io.github.chernegasergiy.versionbridge.step.V2225ToV2259;
 import io.github.chernegasergiy.versionbridge.step.V527ToV534;
@@ -50,6 +51,7 @@ public final class Versions {
             List<ProtocolStep> steps = new ArrayList<>();
             steps.add(new BlockRemapStep());
             steps.add(new ContentRemapStep());
+            steps.add(new PacketNormalizer());
             steps.addAll(path);
             return steps;
         });
