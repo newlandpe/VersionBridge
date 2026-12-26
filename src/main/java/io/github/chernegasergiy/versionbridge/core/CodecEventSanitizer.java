@@ -82,7 +82,6 @@ final class CodecEventSanitizer {
 
     private static Map<SoundEvent, SoundEvent> createSoundFallbacks() {
         EnumMap<SoundEvent, SoundEvent> map = new EnumMap<>(SoundEvent.class);
-        map.put(SoundEvent.BOTTLE_EMPTY, SoundEvent.BUCKET_EMPTY_WATER);
         map.put(SoundEvent.BOTTLE_FILL, SoundEvent.BUCKET_FILL_WATER);
         map.put(SoundEvent.SPONGE_ABSORB, SoundEvent.SPLASH);
         map.put(SoundEvent.WIND_CHARGE_BURST, SoundEvent.EXPLODE);

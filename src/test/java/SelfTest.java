@@ -554,7 +554,7 @@ public class SelfTest {
                 crackWire.release();
             }
 
-            // 4. SoundEvent.BOTTLE_EMPTY falls back to BUCKET_EMPTY_WATER; CONVERT_TO_FROSTBITE drops cleanly
+            // 4. SoundEvent.BOTTLE_EMPTY and CONVERT_TO_FROSTBITE drop cleanly; WIND_CHARGE_BURST falls back to EXPLODE
             warnings.clear();
             var bottle = new LevelSoundEventPacket();
             bottle.setSound(SoundEvent.BOTTLE_EMPTY);
@@ -565,15 +565,32 @@ public class SelfTest {
             try {
                 var out = session.clientbound(bottleWire, ByteBufAllocator.DEFAULT);
                 try {
-                    check(Bedrock_v582.CODEC, "BOTTLE_EMPTY remapped cleanly", out.size() == 1);
-                    var decoded = (LevelSoundEventPacket) decode(Bedrock_v582.CODEC, out.get(0));
-                    check(Bedrock_v582.CODEC, "BOTTLE_EMPTY -> BUCKET_EMPTY_WATER",
-                            decoded.getSound() == SoundEvent.BUCKET_EMPTY_WATER);
+                    check(Bedrock_v582.CODEC, "BOTTLE_EMPTY dropped cleanly", out.isEmpty());
                 } finally {
                     out.forEach(BedrockPacketWrapper::release);
                 }
             } finally {
                 bottleWire.release();
+            }
+
+            var windBurst = new LevelSoundEventPacket();
+            windBurst.setSound(SoundEvent.WIND_CHARGE_BURST);
+            windBurst.setPosition(Vector3f.ZERO);
+            windBurst.setExtraData(-1);
+            windBurst.setIdentifier(":");
+            var windBurstWire = encoded(windBurst);
+            try {
+                var out = session.clientbound(windBurstWire, ByteBufAllocator.DEFAULT);
+                try {
+                    check(Bedrock_v582.CODEC, "WIND_CHARGE_BURST remapped cleanly", out.size() == 1);
+                    var decoded = (LevelSoundEventPacket) decode(Bedrock_v582.CODEC, out.get(0));
+                    check(Bedrock_v582.CODEC, "WIND_CHARGE_BURST -> EXPLODE",
+                            decoded.getSound() == SoundEvent.EXPLODE);
+                } finally {
+                    out.forEach(BedrockPacketWrapper::release);
+                }
+            } finally {
+                windBurstWire.release();
             }
 
             var unsupported = new LevelSoundEventPacket();
