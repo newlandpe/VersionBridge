@@ -29,6 +29,20 @@ import org.cloudburstmc.protocol.common.util.VarInts;
 
 /** Translation state for one proxy → server connection. Independent of WaterdogPE. */
 public final class TranslationSession implements TranslationContext, AutoCloseable {
+    /**
+     * Pure packets verified to have no TypeMap lookups, block/item IDs, or entity-filter hooks.
+     * Raw passthrough activates only after StartGame is written and only when packet ID, recipient,
+     * and exact serializer class match between client and server codecs.
+     */
+    private static final List<Class<? extends BedrockPacket>> RAW_PASSTHROUGH_PACKETS = List.of(
+            NetworkStackLatencyPacket.class,
+            SetTimePacket.class,
+            ChunkRadiusUpdatedPacket.class,
+            SetLocalPlayerAsInitializedPacket.class,
+            NetworkChunkPublisherUpdatePacket.class,
+            MovePlayerPacket.class
+    );
+
     private final BedrockCodec clientCodec;
     private final BedrockCodec serverCodec;
     private final BedrockCodecHelper rawClientHelper;
@@ -39,6 +53,9 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     private final BedrockCodecHelper serverWriteHelper;
     private final EntityDataSanitizer entityDataSanitizer;
     private final CommandParamSanitizer commandParamSanitizer;
+    private final BitSet passthroughClientbound = new BitSet();
+    private final BitSet passthroughServerbound = new BitSet();
+    private boolean passthroughReady;
     private UnaryOperator<ItemData> itemToClient = UnaryOperator.identity();
     private UnaryOperator<ItemData> itemToServer = UnaryOperator.identity();
     private UnaryOperator<ItemDescriptorWithCount> ingredientToClient = UnaryOperator.identity();
@@ -81,6 +98,28 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         );
         this.steps = steps;
         this.logger = logger;
+        for (Class<? extends BedrockPacket> cls : RAW_PASSTHROUGH_PACKETS) {
+            var clientDef = clientCodec.getPacketDefinition(cls);
+            var serverDef = serverCodec.getPacketDefinition(cls);
+            if (clientDef == null || serverDef == null
+                    || clientDef.getId() != serverDef.getId()
+                    || clientDef.getSerializer().getClass() != serverDef.getSerializer().getClass()) {
+                continue;
+            }
+            if (serverDef.getRecipient() != PacketRecipient.SERVER
+                    && clientDef.getRecipient() != PacketRecipient.SERVER) {
+                passthroughClientbound.set(clientDef.getId());
+            }
+            if (serverDef.getRecipient() != PacketRecipient.CLIENT
+                    && clientDef.getRecipient() != PacketRecipient.CLIENT) {
+                passthroughServerbound.set(clientDef.getId());
+            }
+        }
+    }
+
+    boolean canPassthrough(int packetId, boolean toClient) {
+        return passthroughReady && !trace && packetId >= 0
+                && (toClient ? passthroughClientbound.get(packetId) : passthroughServerbound.get(packetId));
     }
 
     /** Replaces a server packet with zero, one, or more packets for the client. */
@@ -100,6 +139,13 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     }
 
     private List<BedrockPacketWrapper> translate(BedrockPacketWrapper wrapper, ByteBufAllocator alloc, boolean toClient) {
+        if (wrapper.getPacketBuffer() != null && canPassthrough(wrapper.getPacketId(), toClient)) {
+            ByteBuf slice = wrapper.getPacketBuffer().retainedSlice();
+            BedrockPacketWrapper out = BedrockPacketWrapper.create(
+                    wrapper.getPacketId(), wrapper.getSenderSubClientId(), wrapper.getTargetSubClientId(), null, slice);
+            out.setHeaderLength(wrapper.getHeaderLength());
+            return List.of(out);
+        }
         BedrockCodec from = toClient ? serverCodec : clientCodec;
         BedrockCodecHelper rawFromHelper = toClient ? rawServerHelper : rawClientHelper;
         BedrockCodecHelper fromHelper = toClient ? serverReadHelper : clientReadHelper;
@@ -318,6 +364,9 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
             BedrockPacketWrapper wrapper = BedrockPacketWrapper.create(id, sender, target, null, buf);
             wrapper.setHeaderLength((byte) headerLength);
             buf = null;
+            if (toClient && packet instanceof StartGamePacket) {
+                passthroughReady = true;
+            }
             return wrapper;
         } catch (Exception e) {
             warnOnce("Failed to encode " + packet.getClass().getSimpleName() + " for protocol "
@@ -484,6 +533,7 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
 
     @Override
     public void reject(String reason) {
+        passthroughReady = false;
         rejecter.accept(reason);
     }
 

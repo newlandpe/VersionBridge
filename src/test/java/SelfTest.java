@@ -81,6 +81,7 @@ public class SelfTest {
         chunkBiomeRemap();
         chunkLegacySignRemap();
         chunkDowngradeV9ToV8();
+        rawPassthrough();
         check(Bedrock_v671.CODEC, "unsupported path is empty", Versions.defaults().path(465, 2259).isEmpty());
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -271,6 +272,198 @@ public class SelfTest {
                         && id == mapping.toClient(air) && out.readByte() == 77 && !out.isReadable());
         data.release();
         out.release();
+    }
+
+    static void rawPassthrough() {
+        // 1. Before StartGame is written (671 -> 2259), passthrough packets must NOT overtake held StartGame.
+        try (var session = new TranslationSession(Bedrock_v671.CODEC, Bedrock_v2259.CODEC,
+                Versions.defaults().path(671, 2259).orElseThrow(), message -> System.out.println("  WARN " + message))) {
+            var start = fill(new StartGamePacket());
+            start.setBlockNetworkIdsHashed(true);
+            var startWire = encoded(start);
+            try {
+                check(Bedrock_v671.CODEC, "passthrough off before StartGame",
+                        !canPassthroughReflect(session, Bedrock_v2259.CODEC.getPacketDefinition(SetTimePacket.class).getId(), true));
+                var held = session.clientbound(startWire, ByteBufAllocator.DEFAULT);
+                check(Bedrock_v671.CODEC, "StartGame held before SetTime", held.isEmpty());
+                held.forEach(BedrockPacketWrapper::release);
+            } finally {
+                startWire.release();
+            }
+
+            var time = new SetTimePacket();
+            time.setTime(12345);
+            var timeWire = encoded(time);
+            try {
+                var timeHeld = session.clientbound(timeWire, ByteBufAllocator.DEFAULT);
+                check(Bedrock_v671.CODEC, "SetTime held while StartGame pending", timeHeld.isEmpty());
+                timeHeld.forEach(BedrockPacketWrapper::release);
+            } finally {
+                timeWire.release();
+            }
+
+            var items = new ItemComponentPacket();
+            items.getItems().add(new SimpleItemDefinition("minecraft:stone", 1, ItemVersion.LEGACY, false, NbtMap.EMPTY));
+            var itemsWire = encoded(items);
+            List<BedrockPacketWrapper> released;
+            try {
+                released = session.clientbound(itemsWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                itemsWire.release();
+            }
+            try {
+                check(Bedrock_v671.CODEC, "StartGame released before held SetTime",
+                        released.size() == 3
+                                && released.get(0).getPacketId() == Bedrock_v671.CODEC.getPacketDefinition(StartGamePacket.class).getId()
+                                && released.get(2).getPacketId() == Bedrock_v671.CODEC.getPacketDefinition(SetTimePacket.class).getId());
+                check(Bedrock_v671.CODEC, "passthrough active after StartGame",
+                        canPassthroughReflect(session, Bedrock_v2259.CODEC.getPacketDefinition(SetTimePacket.class).getId(), true));
+            } finally {
+                released.forEach(BedrockPacketWrapper::release);
+            }
+        }
+
+        // 2. 475 -> 2259: SetTime/NetworkStackLatency passthrough raw; NetworkChunkPublisherUpdate/MovePlayer do NOT.
+        try (var session = new TranslationSession(Bedrock_v475.CODEC, Bedrock_v2259.CODEC,
+                Versions.steps(475, 2259).orElseThrow(), message -> System.out.println("  WARN " + message))) {
+            primeStartGame(session);
+            int timeId = Bedrock_v2259.CODEC.getPacketDefinition(SetTimePacket.class).getId();
+            int latencyId = Bedrock_v2259.CODEC.getPacketDefinition(NetworkStackLatencyPacket.class).getId();
+            int pubId = Bedrock_v2259.CODEC.getPacketDefinition(NetworkChunkPublisherUpdatePacket.class).getId();
+            int moveId = Bedrock_v2259.CODEC.getPacketDefinition(MovePlayerPacket.class).getId();
+
+            check(Bedrock_v475.CODEC, "SetTime passthrough enabled", canPassthroughReflect(session, timeId, true));
+            check(Bedrock_v475.CODEC, "NetworkStackLatency S->C passthrough enabled", canPassthroughReflect(session, latencyId, true));
+            check(Bedrock_v475.CODEC, "NetworkStackLatency C->S passthrough enabled", canPassthroughReflect(session, latencyId, false));
+            check(Bedrock_v475.CODEC, "NetworkChunkPublisherUpdate passthrough disabled (v313!=v544)", !canPassthroughReflect(session, pubId, true));
+            check(Bedrock_v475.CODEC, "MovePlayer passthrough disabled (v419!=v2168)", !canPassthroughReflect(session, moveId, true));
+
+            var time = new SetTimePacket();
+            time.setTime(6789);
+            assertRawBytesMatch(Bedrock_v475.CODEC, session, time, true, "SetTime raw bytes match");
+
+            var pub = new NetworkChunkPublisherUpdatePacket();
+            pub.setPosition(Vector3i.from(16, 64, -32));
+            pub.setRadius(64);
+            var pubWire = encoded(pub);
+            List<BedrockPacketWrapper> pubOut;
+            try {
+                pubOut = session.clientbound(pubWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                pubWire.release();
+            }
+            try {
+                check(Bedrock_v475.CODEC, "NetworkChunkPublisherUpdate translated cleanly", pubOut.size() == 1);
+                var decoded = (NetworkChunkPublisherUpdatePacket) decode(Bedrock_v475.CODEC, pubOut.get(0));
+                check(Bedrock_v475.CODEC, "NetworkChunkPublisherUpdate payload intact",
+                        decoded.getPosition().equals(pub.getPosition()) && decoded.getRadius() == 64);
+            } finally {
+                pubOut.forEach(BedrockPacketWrapper::release);
+            }
+
+            var move = fill(new MovePlayerPacket());
+            move.setPosition(Vector3f.from(1.5f, 70.0f, -2.5f));
+            move.setRotation(Vector3f.from(10.0f, 20.0f, 30.0f));
+            move.setMode(MovePlayerPacket.Mode.NORMAL);
+            var moveWire = encoded(move);
+            List<BedrockPacketWrapper> moveOut;
+            try {
+                moveOut = session.clientbound(moveWire, ByteBufAllocator.DEFAULT);
+            } finally {
+                moveWire.release();
+            }
+            try {
+                check(Bedrock_v475.CODEC, "MovePlayer translated cleanly", moveOut.size() == 1);
+                var decoded = (MovePlayerPacket) decode(Bedrock_v475.CODEC, moveOut.get(0));
+                check(Bedrock_v475.CODEC, "MovePlayer payload intact", decoded.getPosition().equals(move.getPosition()));
+            } finally {
+                moveOut.forEach(BedrockPacketWrapper::release);
+            }
+        }
+
+        // 3. 2168 -> 2259: MovePlayer (v2168==v2168) and NetworkChunkPublisherUpdate (v544==v544) passthrough raw.
+        try (var session = new TranslationSession(Bedrock_v2168.CODEC, Bedrock_v2259.CODEC,
+                Versions.steps(2168, 2259).orElseThrow(), message -> System.out.println("  WARN " + message))) {
+            primeStartGame(session);
+            int pubId = Bedrock_v2259.CODEC.getPacketDefinition(NetworkChunkPublisherUpdatePacket.class).getId();
+            int moveId = Bedrock_v2259.CODEC.getPacketDefinition(MovePlayerPacket.class).getId();
+            check(Bedrock_v2168.CODEC, "NetworkChunkPublisherUpdate passthrough enabled (v544==v544)", canPassthroughReflect(session, pubId, true));
+            check(Bedrock_v2168.CODEC, "MovePlayer S->C passthrough enabled (v2168==v2168)", canPassthroughReflect(session, moveId, true));
+            check(Bedrock_v2168.CODEC, "MovePlayer C->S passthrough enabled (v2168==v2168)", canPassthroughReflect(session, moveId, false));
+
+            var pub = new NetworkChunkPublisherUpdatePacket();
+            pub.setPosition(Vector3i.from(32, 64, 48));
+            pub.setRadius(96);
+            assertRawBytesMatch(Bedrock_v2168.CODEC, session, pub, true, "NetworkChunkPublisherUpdate raw bytes match");
+
+            var move = fill(new MovePlayerPacket());
+            move.setPosition(Vector3f.from(4.0f, 80.0f, 5.0f));
+            move.setRotation(Vector3f.from(1.0f, 2.0f, 3.0f));
+            move.setMode(MovePlayerPacket.Mode.NORMAL);
+            assertRawBytesMatch(Bedrock_v2168.CODEC, session, move, true, "MovePlayer raw bytes match");
+        }
+    }
+
+    private static void primeStartGame(TranslationSession session) {
+        var start = fill(new StartGamePacket());
+        start.setBlockNetworkIdsHashed(true);
+        var startWire = encoded(start);
+        try {
+            session.clientbound(startWire, ByteBufAllocator.DEFAULT).forEach(BedrockPacketWrapper::release);
+        } finally {
+            startWire.release();
+        }
+        var items = new ItemComponentPacket();
+        items.getItems().add(new SimpleItemDefinition("minecraft:stone", 1, ItemVersion.LEGACY, false, NbtMap.EMPTY));
+        var itemsWire = encoded(items);
+        try {
+            session.clientbound(itemsWire, ByteBufAllocator.DEFAULT).forEach(BedrockPacketWrapper::release);
+        } finally {
+            itemsWire.release();
+        }
+    }
+
+    private static boolean canPassthroughReflect(TranslationSession session, int packetId, boolean toClient) {
+        try {
+            var m = TranslationSession.class.getDeclaredMethod("canPassthrough", int.class, boolean.class);
+            m.setAccessible(true);
+            return (boolean) m.invoke(session, packetId, toClient);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void assertRawBytesMatch(BedrockCodec clientCodec, TranslationSession session,
+                                            BedrockPacket packet, boolean toClient, String name) {
+        var wire = encoded(packet);
+        List<BedrockPacketWrapper> out;
+        try {
+            out = toClient ? session.clientbound(wire, ByteBufAllocator.DEFAULT)
+                    : session.serverbound(wire, ByteBufAllocator.DEFAULT);
+            try {
+                boolean match = out.size() == 1
+                        && io.netty.buffer.ByteBufUtil.equals(wire.getPacketBuffer(), out.get(0).getPacketBuffer());
+                check(clientCodec, name, match);
+                var decoded = decode(clientCodec, out.get(0));
+                check(clientCodec, name + " decodes", packet.getClass().isInstance(decoded));
+            } finally {
+                out.forEach(BedrockPacketWrapper::release);
+            }
+        } finally {
+            wire.release();
+        }
+    }
+
+    private static BedrockPacket decode(BedrockCodec codec, BedrockPacketWrapper wrapper) {
+        var buf = wrapper.getPacketBuffer().retainedSlice();
+        try {
+            VarInts.readUnsignedInt(buf);
+            var helper = codec.createHelper();
+            helper.setEncodingSettings(EncodingSettings.UNLIMITED);
+            return codec.tryDecode(helper, buf, wrapper.getPacketId(), PacketRecipient.CLIENT);
+        } finally {
+            buf.release();
+        }
     }
 
     static BedrockPacketWrapper encoded(BedrockPacket packet) {
