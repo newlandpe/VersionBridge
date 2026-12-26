@@ -66,6 +66,7 @@ public final class ContentRemapStep implements ProtocolStep {
     private final java.util.Map<Long, Long> uniqueToRuntime = new java.util.HashMap<>();
     private BlockMapping mapping;
     private KnownContent items;
+    private KnownContent blocks;
     private ItemRenames renames = ItemRenames.NONE;
     private KnownContent entities;
     private KnownContent biomes;
@@ -91,6 +92,7 @@ public final class ContentRemapStep implements ProtocolStep {
             entities = KnownContent.load("entities", context.clientProtocol());
             biomes = KnownContent.load("biomes", context.clientProtocol());
             KnownContent knownBlocks = KnownContent.load("blocks", context.clientProtocol());
+            blocks = knownBlocks;
             itemPalette = KnownItems.load(context.clientProtocol());
             entityRuntimeIds = KnownEntityRuntimeIds.load(context.clientProtocol());
             if (knownBlocks != null && start.getBlockProperties() != null) {
@@ -697,6 +699,12 @@ public final class ContentRemapStep implements ProtocolStep {
             item = item.toBuilder().definition(serverDefinition).build();
         }
         BlockDefinition block = item.getBlockDefinition();
+        String serverName = serverDefinition != null ? serverDefinition.getIdentifier() : clientName;
+        if (block != null && block.getRuntimeId() != 0 && blocks != null
+                && !blocks.contains(clientName) && !blocks.contains(serverName)) {
+            item = item.toBuilder().blockDefinition(null).build();
+            block = null;
+        }
         if (mapping == null || block == null || block.getRuntimeId() == 0
                 || block instanceof TranslatedBlockDefinition) {
             return item;
