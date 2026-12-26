@@ -629,6 +629,8 @@ public class SelfTest {
                             de.isTrustedSkin());
                     check(Bedrock_v582.CODEC, "PlayerList geometryDataEngineVersion downgraded to 1.16.0",
                             "1.16.0".equals(de.getSkin().getGeometryDataEngineVersion()));
+                    check(Bedrock_v582.CODEC, "PlayerList empty-object geometryData normalized to null",
+                            "null".equals(de.getSkin().getGeometryData()));
                 } finally {
                     out.forEach(BedrockPacketWrapper::release);
                 }

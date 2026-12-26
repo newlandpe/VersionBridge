@@ -238,11 +238,21 @@ public final class ContentRemapStep implements ProtocolStep {
 
     private static SerializedSkin normalizeSkin(SerializedSkin skin) {
         String engineVer = skin.getGeometryDataEngineVersion();
-        if (engineVer != null && !engineVer.isEmpty()
-                && !engineVer.equals("1.16.0") && !engineVer.equals("0.0.0")) {
-            return skin.toBuilder().geometryDataEngineVersion("1.16.0").build();
+        boolean needsEngineVer = engineVer != null && !engineVer.isEmpty()
+                && !engineVer.equals("1.16.0") && !engineVer.equals("0.0.0");
+        String geom = skin.getGeometryData();
+        boolean needsGeom = geom != null && "{}".equals(geom.trim());
+        if (!needsEngineVer && !needsGeom) {
+            return skin;
         }
-        return skin;
+        SerializedSkin.Builder builder = skin.toBuilder();
+        if (needsEngineVer) {
+            builder.geometryDataEngineVersion("1.16.0");
+        }
+        if (needsGeom) {
+            builder.geometryData("null");
+        }
+        return builder.build();
     }
 
     private ItemDescriptorWithCount remapIngredientForWrite(ItemDescriptorWithCount ingredient) {
