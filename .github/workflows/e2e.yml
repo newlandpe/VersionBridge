@@ -57,7 +57,7 @@ jobs:
           ./build.sh
 
       - name: Build bot
-        run: e2e/build_bot.sh ${{ matrix.gophertunnel }} deps/bot
+        run: e2e/build_bot.sh ${{ matrix.gophertunnel }} ${{ matrix.protocol }} deps/bot
 
       - name: Run
         env:
