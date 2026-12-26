@@ -38,7 +38,7 @@ CloudburstMC codecs translate field formats, while `ProtocolStep` implementation
 - `tools/gen_mappings.py` generates block tables in `resources/blocks/` from `axolotl-pm/BedrockData` and `BedrockBlockUpgradeSchema` (`1.26.70`). It also finds the closest matching state for server `addedProperties` introduced in `1.26.50–1.26.70` (stairs, fences, repeaters, scaffolding, and others). Exact matches are written first, so `toServer()` always returns the canonical server state.
 
 ## Limitations
-- An unknown item appears as an empty slot, and recipes that use it are skipped. Unknown entities are not created.
+- An unknown inventory item appears as paper labelled with its identifier (in the lore if the item has a custom name). Unknown items without a network ID appear as an empty slot, and recipes that use unknown items are skipped. Unknown entities are not created.
 - Packets that cannot be decoded or encoded are dropped with a warning in the log.
 - Tests check translation across all 49 `ProtocolVersion` entries (`475–2225`); live gameplay should still be checked with real clients.
 
