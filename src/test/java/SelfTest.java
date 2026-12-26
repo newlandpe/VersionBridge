@@ -40,6 +40,13 @@ public class SelfTest {
                 || !"minecraft:orange_wool".equals(renames.splitToServer("minecraft:wool", 1))) {
             throw new AssertionError("item rename round trip failed for orange_wool");
         }
+        var offer = org.cloudburstmc.nbt.NbtMap.builder()
+                .putString("Name", "minecraft:orange_wool").putByte("Count", (byte) 1).build();
+        var legacy = io.github.chernegasergiy.versionbridge.step.ContentRemapStep.toLegacyTradeItem(offer, renames);
+        if (!legacy.getString("Name").equals("minecraft:wool") || legacy.getShort("Damage") != 1
+                || legacy.getByte("Count") != 1) {
+            throw new AssertionError("villager trade item was not renamed");
+        }
 
         for (BedrockCodec client : new BedrockCodec[]{
                 Bedrock_v475.CODEC, Bedrock_v486.CODEC, Bedrock_v503.CODEC,

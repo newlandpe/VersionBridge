@@ -383,14 +383,27 @@ public final class ContentRemapStep implements ProtocolStep {
                 || !trade.getOffers().containsKey("Recipes", NbtType.LIST)) return;
         List<NbtMap> recipes = trade.getOffers().getList("Recipes", NbtType.COMPOUND);
         List<NbtMap> kept = new ArrayList<>(recipes.size());
+        boolean changed = false;
         for (NbtMap recipe : recipes) {
-            if (isKnownTradeItem(recipe, "buyA")
-                    && isKnownTradeItem(recipe, "buyB")
-                    && isKnownTradeItem(recipe, "sell")) {
-                kept.add(recipe);
+            if (!isKnownTradeItem(recipe, "buyA")
+                    || !isKnownTradeItem(recipe, "buyB")
+                    || !isKnownTradeItem(recipe, "sell")) {
+                changed = true;
+                continue;
             }
+            NbtMap mapped = recipe;
+            for (String key : new String[]{"buyA", "buyB", "sell"}) {
+                if (!mapped.containsKey(key, NbtType.COMPOUND)) continue;
+                NbtMap item = mapped.getCompound(key);
+                NbtMap legacy = toLegacyTradeItem(item, renames);
+                if (legacy != item) {
+                    mapped = mapped.toBuilder().putCompound(key, legacy).build();
+                    changed = true;
+                }
+            }
+            kept.add(mapped);
         }
-        if (kept.size() != recipes.size()) {
+        if (changed) {
             trade.setOffers(trade.getOffers().toBuilder()
                     .putList("Recipes", NbtType.COMPOUND, kept).build());
         }
@@ -400,7 +413,19 @@ public final class ContentRemapStep implements ProtocolStep {
         if (!recipe.containsKey(key, NbtType.COMPOUND)) return true;
         NbtMap item = recipe.getCompound(key);
         String name = item.getString("Name", "");
-        return name.isEmpty() || items.contains(name);
+        return name.isEmpty() || items.contains(name) || renames.toClient(name) != null;
+    }
+
+    /** Returns the same instance if the item was not renamed. */
+    public static NbtMap toLegacyTradeItem(NbtMap item, ItemRenames renames) {
+        ItemRenames.Alias alias = renames.toClient(item.getString("Name", ""));
+        if (alias == null) return item;
+        var builder = item.toBuilder();
+        builder.put("Name", alias.name());
+        builder.putShort("Damage", (short) alias.applyTo(item.getShort("Damage")));
+        // The block state carries the new name; the legacy client resolves the block from name and meta.
+        builder.remove("Block");
+        return builder.build();
     }
 
     private static void convertLegacySign(BlockEntityDataPacket packet) {
