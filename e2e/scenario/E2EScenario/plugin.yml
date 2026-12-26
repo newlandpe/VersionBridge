@@ -1,0 +1,4 @@
+name: E2EScenario
+main: e2e\\Scenario
+version: 1.0.0
+api: 5.0.0

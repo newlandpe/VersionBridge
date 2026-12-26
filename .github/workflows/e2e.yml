@@ -1,0 +1,82 @@
+name: e2e
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *"
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - id: build
+        run: python3 e2e/matrix.py
+
+  bot:
+    needs: matrix
+    name: protocol ${{ matrix.protocol }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJSON(needs.matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.x" }
+
+      - name: Download Waterdog, server and PHP
+        env:
+          WATERDOG_JAR_URL: ${{ vars.WATERDOG_JAR_URL }}
+          SERVER_PHAR_URL: ${{ vars.SERVER_PHAR_URL }}
+          PHP_TARBALL_URL: ${{ vars.PHP_TARBALL_URL }}
+        run: |
+          mkdir -p libs deps/php
+          curl -fsSL "$WATERDOG_JAR_URL" -o libs/Waterdog.jar
+          curl -fsSL "$SERVER_PHAR_URL" -o deps/server.phar
+          curl -fsSL "$PHP_TARBALL_URL" | tar -xz -C deps/php
+          PHP=$(find "$PWD/deps/php" -type f -path '*/bin/php' | head -n1)
+          EXT=$(find "$PWD/deps/php" -type d -name 'no-debug-*' | head -n1)
+          sed -i "s|^extension_dir=.*|extension_dir=$EXT|" "$(dirname "$PHP")/php.ini" || true
+          echo "PHP=$PHP" >> "$GITHUB_ENV"
+
+      - name: Build plugin
+        run: |
+          python3 tools/gen_content.py
+          ./build.sh
+
+      - name: Build bot
+        run: |
+          cd e2e/bot
+          go mod init e2ebot
+          go get github.com/sandertv/gophertunnel@${{ matrix.gophertunnel }}
+          go mod tidy
+          go build -o ../../deps/bot .
+
+      - name: Run
+        env:
+          SERVER_PHAR: deps/server.phar
+          WATERDOG_JAR: libs/Waterdog.jar
+          PLUGIN_JAR: build/VersionBridge.jar
+          BOT: deps/bot
+          PROTOCOL: ${{ matrix.protocol }}
+        run: e2e/run.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-${{ matrix.protocol }}
+          path: |
+            e2e-work/**/*.log
+            e2e-work/**/packets.json
