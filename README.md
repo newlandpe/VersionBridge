@@ -1,6 +1,6 @@
 # VersionBridge
 
-WaterdogPE plugin: connects **Minecraft Bedrock 1.19.0–1.26.60** clients (protocols `527–2225`) to a **1.26.70** server (`2259`).
+WaterdogPE plugin: connects **Minecraft Bedrock 1.18.0–1.26.60** clients (protocols `475–2225`) to a **1.26.70** server (`2259`).
 
 ## Build and installation
 1. Place `Waterdog.jar` in `libs/` (a build with codec `2259` support).
@@ -18,9 +18,10 @@ WaterdogPE plugin: connects **Minecraft Bedrock 1.19.0–1.26.60** clients (prot
 `BridgeHandler` sits on the proxy-to-server connection, so WaterdogPE sees only the client version.
 CloudburstMC codecs translate field formats, while `ProtocolStep` implementations handle content changes:
 
-    client → BlockRemapStep → ContentRemapStep → [V527ToV534 → … → V766ToV776 → V786ToV800 → … → V1001ToV2168 → … → V2225ToV2259] → server
+    client → TranslatingCodecHelper/BlockMapping → [475 → 486 → 503 → V527ToV534 → … → V766ToV776 → V786ToV800 → … → V1001ToV2168 → … → V2225ToV2259] → server
 
 - For clients before `1.19.30`, the plugin performs the `NetworkSettings` handshake itself and connects over RakNet 11. To do this, servers from `config.yml` are replaced with `BridgedServerInfo` instances.
+- `ChunkRewriter`: downgrades `v9` subchunks to `v8` for `1.18.0` (`475`), remaps 3D biome palettes using `content/biome-ids/`, and converts `FrontText` sign block entities inside chunks/subchunks for clients before `1.20.0`.
 - `V766ToV776`: for clients at or below `1.21.50`, holds `StartGame` until `ItemComponent` arrives and embeds the item registry in `StartGame`.
 - `V786ToV800`: for clients at or below `1.21.70`, converts `BiomeDefinitionList` to NBT `definitions`.
 - `V1001ToV2168`: for clients at or below `1.26.30`, converts `PlayerList`/`SetScore` from packet-level actions to per-entry actions and combines `CraftingData` into a shared `craftingData` list.
@@ -37,4 +38,4 @@ CloudburstMC codecs translate field formats, while `ProtocolStep` implementation
 ## Limitations
 - An unknown item appears as an empty slot, and recipes that use it are skipped. Unknown entities are not created.
 - Packets that cannot be decoded or encoded are dropped with a warning in the log.
-- Tests check translation across all 46 `ProtocolVersion` entries (`527–2225`); live gameplay should still be checked with real clients.
+- Tests check translation across all 49 `ProtocolVersion` entries (`475–2225`); live gameplay should still be checked with real clients.

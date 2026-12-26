@@ -7,7 +7,7 @@
 - The backend transport must include `raknet`.
 - Remove `LittleBrother.phar` from backend `plugins/` directories to avoid conflicts with `VersionBridge`.
 - Run WaterdogPE with `VersionBridge.jar` in `plugins/`. For diagnostics, use `java -Dversionbridge.trace=true -jar Waterdog.jar`.
-- Clients to test: `1.26.31.1` (`1001`), `1.26.40/44` (`2168`), `1.26.50` (`2193`), `1.26.60` (`2225`), plus `1.21.x`, `1.20.80` (`671`), and `1.19.0` (`527`).
+- Clients to test: `1.26.31.1` (`1001`), `1.26.40/44` (`2168`), `1.26.50` (`2193`), `1.26.60` (`2225`), plus `1.21.x`, `1.20.80` (`671`), `1.19.0` (`527`), and `1.18.0–1.18.30` (`475–503`).
 
 Tracing logs packet names only. Enable it only in the test environment because the log grows very quickly.
 
