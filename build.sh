@@ -11,3 +11,4 @@ java -cp libs/Waterdog.jar:build/classes:build/test SelfTest
 java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.HandshakeTest
 java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.AllVersionsTest
 java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.InventoryCompatibilityHarness
+java -cp libs/Waterdog.jar:build/classes:build/test io.github.chernegasergiy.versionbridge.waterdog.ProtocolAuditTest
