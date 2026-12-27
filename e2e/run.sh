@@ -16,22 +16,6 @@ mkdir -p "$WORK/server/plugins"
 cp "$ROOT/e2e/scenario/E2EScenario/Scenario.php" "$WORK/server/plugins/E2EScenario.php"
 cp "$PLUGIN_JAR" "$WORK/proxy/plugins/VersionBridge.jar"
 
-# WaterdogPE opens its downstream RakNet session with the client's RakNet
-# version. PocketMine 5.53 accepts only RakNet 11, while Bedrock before 1.19.30
-# used RakNet 10. Match the test server transport to the client being tested.
-if (( PROTOCOL < 554 )); then
-  "$PHP" -d phar.readonly=0 -r '
-$phar = new Phar($argv[1]);
-$path = "src/network/mcpe/raklib/RakLibInterface.php";
-$source = $phar[$path]->getContent();
-$needle = "private const MCPE_RAKNET_PROTOCOL_VERSION = 11;";
-if(substr_count($source, $needle) !== 1){
-    fwrite(STDERR, "PocketMine RakNet protocol constant not found\n");
-    exit(1);
-}
-$phar[$path] = str_replace($needle, "private const MCPE_RAKNET_PROTOCOL_VERSION = 10;", $source);
-' "$SERVER_PHAR"
-fi
 
 cat > "$WORK/server/server.properties" <<CFG
 server-port=$SERVER_PORT

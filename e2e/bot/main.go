@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -147,12 +149,11 @@ loop:
 					if remaining.Stack.Count == 0 {
 						remaining = protocol.ItemInstance{}
 					}
-					if err := conn.WritePacket(&packet.InventoryTransaction{
+					drop := &packet.InventoryTransaction{
 						TransactionData: &protocol.NormalTransactionData{},
 						Actions: []protocol.InventoryAction{
 							{
 								SourceType:    protocol.InventoryActionSourceContainer,
-								WindowID:      0,
 								InventorySlot: uint32(slot),
 								OldItem:       item,
 								NewItem:       remaining,
@@ -163,7 +164,13 @@ loop:
 								NewItem:       dropped,
 							},
 						},
-					}); err != nil {
+					}
+					// WindowID is a plain integer in older releases and Optional in newer
+					// ones, so it cannot be written in the literal above.
+					setPresent(fieldOf(drop, "Actions", 0, "WindowID"))
+					// A world action must carry its source flags, even when they are zero.
+					setPresent(fieldOf(drop, "Actions", 1, "SourceFlags"))
+					if err := conn.WritePacket(drop); err != nil {
 						log.Fatalf("send drop action: %v", err)
 					}
 					if err := conn.Flush(); err != nil {
@@ -290,4 +297,26 @@ func firstNonEmptyItem(items []protocol.ItemInstance) (int, protocol.ItemInstanc
 		}
 	}
 	return 0, protocol.ItemInstance{}, false
+}
+
+// fieldOf returns a field of one element of a slice that may itself be wrapped
+// in an Optional.
+func fieldOf(packet any, slice string, index int, field string) reflect.Value {
+	v := reflect.ValueOf(packet).Elem().FieldByName(slice)
+	if v.Kind() == reflect.Struct {
+		setPresent(v)
+		v = exposed(v.FieldByName("val"))
+	}
+	return v.Index(index).FieldByName(field)
+}
+
+// setPresent marks an Optional as holding its value. Plain values are unchanged.
+func setPresent(v reflect.Value) {
+	if v.Kind() == reflect.Struct {
+		exposed(v.FieldByName("set")).SetBool(true)
+	}
+}
+
+func exposed(v reflect.Value) reflect.Value {
+	return reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem()
 }

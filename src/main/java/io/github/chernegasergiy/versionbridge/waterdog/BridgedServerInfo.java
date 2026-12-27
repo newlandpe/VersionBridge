@@ -5,7 +5,7 @@ import dev.waterdog.waterdogpe.network.RakNetInterface;
 import dev.waterdog.waterdogpe.network.connection.TransportProfile;
 import dev.waterdog.waterdogpe.network.connection.client.ClientConnection;
 import dev.waterdog.waterdogpe.network.connection.codec.initializer.ProxiedClientSessionInitializer;
-import dev.waterdog.waterdogpe.network.serverinfo.BedrockServerInfo;
+import dev.waterdog.waterdogpe.network.serverinfo.AutoServerInfo;
 import dev.waterdog.waterdogpe.player.ProxiedPlayer;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.ChannelFuture;
@@ -17,7 +17,7 @@ import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
 
 /** Clients before 1.19.30 speak RakNet 10, while server 1.26 accepts only 11. */
-final class BridgedServerInfo extends BedrockServerInfo {
+final class BridgedServerInfo extends AutoServerInfo {
     private static final int RAKNET = 11;
 
     BridgedServerInfo(String name, InetSocketAddress address, InetSocketAddress publicAddress) {

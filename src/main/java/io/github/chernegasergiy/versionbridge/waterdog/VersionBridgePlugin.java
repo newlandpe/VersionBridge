@@ -6,6 +6,7 @@ import dev.waterdog.waterdogpe.event.defaults.*;
 import dev.waterdog.waterdogpe.network.connection.client.BedrockClientConnection;
 import dev.waterdog.waterdogpe.network.connection.codec.packet.BedrockPacketCodec;
 import dev.waterdog.waterdogpe.network.protocol.ProtocolVersion;
+import dev.waterdog.waterdogpe.network.serverinfo.AutoServerInfo;
 import dev.waterdog.waterdogpe.network.serverinfo.BedrockServerInfo;
 import dev.waterdog.waterdogpe.network.serverinfo.ServerInfo;
 import java.util.ArrayList;
@@ -89,7 +90,8 @@ public final class VersionBridgePlugin extends Plugin {
     /** Replace servers from config.yml with ones that support RakNet 11 for older clients. */
     private void wrapServers() {
         for (ServerInfo server : new ArrayList<>(getProxy().getServers())) {
-            if (server.getClass() == BedrockServerInfo.class) {
+            // config.yml entries are AutoServerInfo on current WaterdogPE builds.
+            if (server.getClass() == AutoServerInfo.class || server.getClass() == BedrockServerInfo.class) {
                 getProxy().removeServerInfo(server.getServerName());
                 getProxy().registerServerInfo(new BridgedServerInfo(
                         server.getServerName(), server.getAddress(), server.getPublicAddress()));
