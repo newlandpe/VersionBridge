@@ -1,5 +1,6 @@
 package io.github.chernegasergiy.versionbridge.waterdog;
 
+import io.github.chernegasergiy.versionbridge.api.ProtocolVersions;
 import dev.waterdog.waterdogpe.network.connection.codec.compression.ProxiedCompressionCodec;
 import dev.waterdog.waterdogpe.network.connection.codec.initializer.ProxiedSessionInitializer;
 import io.github.chernegasergiy.versionbridge.core.TranslationSession;
@@ -63,7 +64,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
         }
         ctx.fireChannelRead(batch);
         // The proxy enabled compression without a prefix (as for clients before 1.20.60), but server 1.26 expects one.
-        if (settings != null && session.clientProtocol() < 649) {
+        if (settings != null && session.clientProtocol() < ProtocolVersions.V1_20_60) {
             enableCompression(ctx, settings);
         }
     }
@@ -93,7 +94,7 @@ final class BridgeHandler extends ChannelDuplexHandler {
             return;
         }
         boolean login = batch.getPackets().stream().anyMatch(p -> p.getPacketId() == LOGIN_ID);
-        if (login && session.clientProtocol() < 554) {
+        if (login && session.clientProtocol() < ProtocolVersions.V1_19_30) {
             pendingLogin = batch;
             var out = BedrockBatchWrapper.newInstance();
             try {

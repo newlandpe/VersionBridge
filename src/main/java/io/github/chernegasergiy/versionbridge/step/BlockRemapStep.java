@@ -1,6 +1,7 @@
 package io.github.chernegasergiy.versionbridge.step;
 
 import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
+import io.github.chernegasergiy.versionbridge.api.ProtocolVersions;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import io.github.chernegasergiy.versionbridge.block.BlockMapping;
 import io.github.chernegasergiy.versionbridge.block.ChunkRewriter;
@@ -61,50 +62,7 @@ public final class BlockRemapStep implements ProtocolStep {
         } else if (packet instanceof ChangeDimensionPacket change) {
             dimension = change.getDimension();
         } else if (mapping != null) {
-            if (packet instanceof LevelChunkPacket chunk) {
-                if (!chunk.isCachingEnabled()) {
-                    int dim = chunk.getDimension() >= 0 ? chunk.getDimension() : dimension;
-                    boolean legacySigns = context.clientProtocol() < 589;
-                    boolean downgradeV9 = context.clientProtocol() < 486;
-                    if (chunk.getSubChunksLength() > 0) {
-                        ByteBuf old = chunk.getData();
-                        chunk.setData(ChunkRewriter.rewriteChunk(old, chunk.getSubChunksLength(), dim, mapping, biomeIds, legacySigns, downgradeV9));
-                        old.release();
-                    } else if (chunk.getSubChunksLength() < 0 && (biomeIds != null || legacySigns)) {
-                        ByteBuf old = chunk.getData();
-                        chunk.setData(ChunkRewriter.rewriteChunk(old, 0, dim, mapping, biomeIds, legacySigns, downgradeV9));
-                        old.release();
-                    }
-                }
-            } else if (packet instanceof SubChunkPacket sub && !sub.isCacheEnabled()) {
-                boolean legacySigns = context.clientProtocol() < 589;
-                boolean downgradeV9 = context.clientProtocol() < 486;
-                for (SubChunkData data : sub.getSubChunks()) {
-                    ByteBuf old = data.getData();
-                    if (old != null && old.isReadable()) {
-                        data.setData(ChunkRewriter.rewriteSubChunk(old, mapping, legacySigns, downgradeV9));
-                        old.release();
-                    }
-                }
-            } else if (packet instanceof LevelEventPacket event && event.getType() instanceof LevelEvent levelEvent) {
-                if (BLOCK_LEVEL_EVENTS.contains(levelEvent)) {
-                    event.setData(mapping.toClient(event.getData()));
-                } else if (levelEvent == LevelEvent.PARTICLE_CRACK_BLOCK) {
-                    int data = event.getData();
-                    if (context.clientProtocol() >= 582) {
-                        event.setData(mapping.toClient(data));
-                    } else {
-                        int face = data & 0xFF000000;
-                        event.setData(face | (mapping.toClient(data & 0x00FFFFFF) & 0x00FFFFFF));
-                    }
-                }
-            } else if (packet instanceof LevelSoundEventPacket sound) {
-                sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
-            } else if (packet instanceof LevelSoundEvent2Packet sound) {
-                sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
-            } else if (packet instanceof LevelSoundEvent1Packet sound) {
-                sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
-            }
+            remapBlocks(packet, context.clientProtocol());
         }
         out.accept(packet);
     }
@@ -123,6 +81,69 @@ public final class BlockRemapStep implements ProtocolStep {
             }
         }
         out.accept(packet);
+    }
+
+    private void remapBlocks(BedrockPacket packet, int protocol) {
+        if (packet instanceof LevelChunkPacket chunk) {
+            remapChunk(chunk, protocol);
+        } else if (packet instanceof SubChunkPacket sub) {
+            remapSubChunks(sub, protocol);
+        } else if (packet instanceof LevelEventPacket event && event.getType() instanceof LevelEvent type) {
+            remapLevelEvent(event, type, protocol);
+        } else if (packet instanceof LevelSoundEventPacket sound) {
+            sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
+        } else if (packet instanceof LevelSoundEvent2Packet sound) {
+            sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
+        } else if (packet instanceof LevelSoundEvent1Packet sound) {
+            sound.setExtraData(remapSoundExtraData(sound.getSound(), sound.getExtraData()));
+        }
+    }
+
+    private void remapChunk(LevelChunkPacket chunk, int protocol) {
+        if (chunk.isCachingEnabled()) {
+            return;
+        }
+        int subChunks = chunk.getSubChunksLength();
+        boolean legacySigns = protocol < ProtocolVersions.V1_20_0;
+        // A negative length means sub-chunks arrive separately; only biomes and signs are inline.
+        if (subChunks == 0 || (subChunks < 0 && biomeIds == null && !legacySigns)) {
+            return;
+        }
+        int chunkDimension = chunk.getDimension() >= 0 ? chunk.getDimension() : dimension;
+        ByteBuf old = chunk.getData();
+        chunk.setData(ChunkRewriter.rewriteChunk(old, Math.max(subChunks, 0), chunkDimension, mapping, biomeIds,
+                legacySigns, protocol < ProtocolVersions.V1_18_10));
+        old.release();
+    }
+
+    private void remapSubChunks(SubChunkPacket packet, int protocol) {
+        if (packet.isCacheEnabled()) {
+            return;
+        }
+        boolean legacySigns = protocol < ProtocolVersions.V1_20_0;
+        boolean downgradeV9 = protocol < ProtocolVersions.V1_18_10;
+        for (SubChunkData data : packet.getSubChunks()) {
+            ByteBuf old = data.getData();
+            if (old != null && old.isReadable()) {
+                data.setData(ChunkRewriter.rewriteSubChunk(old, mapping, legacySigns, downgradeV9));
+                old.release();
+            }
+        }
+    }
+
+    private void remapLevelEvent(LevelEventPacket event, LevelEvent type, int protocol) {
+        int data = event.getData();
+        if (BLOCK_LEVEL_EVENTS.contains(type)) {
+            event.setData(mapping.toClient(data));
+        } else if (type == LevelEvent.PARTICLE_CRACK_BLOCK) {
+            if (protocol >= ProtocolVersions.V1_19_80) {
+                event.setData(mapping.toClient(data));
+            } else {
+                // Older clients pack the block face into the top byte.
+                int face = data & 0xFF000000;
+                event.setData(face | (mapping.toClient(data & 0x00FFFFFF) & 0x00FFFFFF));
+            }
+        }
     }
 
     private int remapSoundExtraData(SoundEvent sound, int extraData) {

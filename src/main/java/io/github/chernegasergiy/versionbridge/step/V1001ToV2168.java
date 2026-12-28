@@ -1,6 +1,7 @@
 package io.github.chernegasergiy.versionbridge.step;
 
 import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
+import io.github.chernegasergiy.versionbridge.api.ProtocolVersions;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
 import java.util.List;
 import java.util.function.Consumer;
@@ -32,10 +33,10 @@ public final class V1001ToV2168 implements ProtocolStep {
         out.addAll(crafting.getShapelessUserData());
         out.addAll(crafting.getShapelessChemistryData());
         out.addAll(crafting.getShapedChemistryData());
-        if (clientProtocol >= 567) {
+        if (clientProtocol >= ProtocolVersions.V1_19_60) {
             out.addAll(crafting.getSmithingTransformData());
         }
-        if (clientProtocol >= 582) {
+        if (clientProtocol >= ProtocolVersions.V1_19_80) {
             out.addAll(crafting.getSmithingTrimData());
         }
         crafting.getShapedData().clear();

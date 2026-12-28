@@ -2,10 +2,9 @@ package io.github.chernegasergiy.versionbridge.step;
 
 import io.github.chernegasergiy.versionbridge.api.ProtocolStep;
 import io.github.chernegasergiy.versionbridge.api.TranslationContext;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.math.vector.Vector3i;
@@ -15,22 +14,6 @@ import org.cloudburstmc.protocol.bedrock.data.inventory.ContainerType;
 import org.cloudburstmc.protocol.bedrock.data.inventory.FullContainerName;
 import org.cloudburstmc.protocol.bedrock.data.inventory.HandSlot;
 import org.cloudburstmc.protocol.bedrock.data.inventory.ItemData;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequest;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.ItemStackRequestSlotData;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.AutoCraftRecipeAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ConsumeAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftCreativeAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftGrindstoneAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftLoomAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.CraftRecipeAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DestroyAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.DropAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.ItemStackRequestAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.PlaceAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.SwapAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.request.action.TakeAction;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.response.ItemStackResponse;
-import org.cloudburstmc.protocol.bedrock.data.inventory.itemstack.response.ItemStackResponseContainer;
 import org.cloudburstmc.protocol.bedrock.data.inventory.transaction.ItemUseTransaction;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.packet.CodeBuilderSourcePacket;
@@ -49,13 +32,16 @@ import org.cloudburstmc.protocol.bedrock.packet.ModalFormResponsePacket;
 import org.cloudburstmc.protocol.bedrock.packet.PlayerActionPacket;
 import org.cloudburstmc.protocol.bedrock.packet.PlayerAuthInputPacket;
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket;
-import java.util.Optional;
 
 /**
  * Fills cross-version null fields that newer/older serializers dereference unconditionally
  * (container types on close, item-use transaction metadata, FullContainerName on stack requests/responses).
  */
 public final class PacketNormalizer implements ProtocolStep {
+    // Used when the server omits the optional name. ANVIL_INPUT is the first ContainerSlotType constant.
+    private static final FullContainerName PLACEHOLDER_CONTAINER =
+            new FullContainerName(ContainerSlotType.ANVIL_INPUT, null);
+
     private final Map<Byte, ContainerType> openContainers = new HashMap<>();
 
     @Override
@@ -72,12 +58,12 @@ public final class PacketNormalizer implements ProtocolStep {
                 close.setType(known != null ? known : ContainerType.NONE);
             }
         } else if (packet instanceof ItemStackResponsePacket responses) {
-            normalizeItemStackResponses(responses);
+            ItemStackNormalizer.normalizeResponses(responses);
         } else if (packet instanceof InventorySlotPacket slot && slot.getContainerNameData() == null) {
             // Optional on 1.26.70, mandatory for the 1.21.30+ serializers of older clients.
-            slot.setContainerNameData(new FullContainerName(ContainerSlotType.ANVIL_INPUT, null));
+            slot.setContainerNameData(PLACEHOLDER_CONTAINER);
         } else if (packet instanceof InventoryContentPacket content && content.getContainerNameData() == null) {
-            content.setContainerNameData(new FullContainerName(ContainerSlotType.ANVIL_INPUT, null));
+            content.setContainerNameData(PLACEHOLDER_CONTAINER);
         }
         out.accept(packet);
     }
@@ -119,10 +105,10 @@ public final class PacketNormalizer implements ProtocolStep {
                 }
             }
             if (input.getItemStackRequest() != null) {
-                input.setItemStackRequest(normalizeItemStackRequest(input.getItemStackRequest()));
+                input.setItemStackRequest(ItemStackNormalizer.normalizeRequest(input.getItemStackRequest()));
             }
         } else if (packet instanceof ItemStackRequestPacket requests) {
-            requests.getRequests().replaceAll(PacketNormalizer::normalizeItemStackRequest);
+            requests.getRequests().replaceAll(ItemStackNormalizer::normalizeRequest);
         } else if (packet instanceof MobArmorEquipmentPacket armor) {
             if (armor.getBody() == null) {
                 armor.setBody(ItemData.AIR);
@@ -152,118 +138,5 @@ public final class PacketNormalizer implements ProtocolStep {
             }
         }
         out.accept(packet);
-    }
-
-    private static ItemStackRequest normalizeItemStackRequest(ItemStackRequest request) {
-        ItemStackRequestAction[] src = request.getActions();
-        ItemStackRequestAction[] actions = src.clone();
-        boolean changed = false;
-        for (int i = 0; i < actions.length; i++) {
-            ItemStackRequestAction next = normalizeAction(actions[i]);
-            if (next != actions[i]) {
-                actions[i] = next;
-                changed = true;
-            }
-        }
-        if (!changed) {
-            return request;
-        }
-        return new ItemStackRequest(request.getRequestId(), actions, request.getFilterStrings(),
-                request.getTextProcessingEventOrigin());
-    }
-
-    private static ItemStackRequestAction normalizeAction(ItemStackRequestAction action) {
-        if (action instanceof PlaceAction place) {
-            ItemStackRequestSlotData src = normalizeSlot(place.getSource());
-            ItemStackRequestSlotData dst = normalizeSlot(place.getDestination());
-            return (src == place.getSource() && dst == place.getDestination())
-                    ? action : new PlaceAction(place.getCount(), src, dst);
-        }
-        if (action instanceof TakeAction take) {
-            ItemStackRequestSlotData src = normalizeSlot(take.getSource());
-            ItemStackRequestSlotData dst = normalizeSlot(take.getDestination());
-            return (src == take.getSource() && dst == take.getDestination())
-                    ? action : new TakeAction(take.getCount(), src, dst);
-        }
-        if (action instanceof SwapAction swap) {
-            ItemStackRequestSlotData src = normalizeSlot(swap.getSource());
-            ItemStackRequestSlotData dst = normalizeSlot(swap.getDestination());
-            return (src == swap.getSource() && dst == swap.getDestination())
-                    ? action : new SwapAction(src, dst);
-        }
-        if (action instanceof DropAction drop) {
-            ItemStackRequestSlotData src = normalizeSlot(drop.getSource());
-            return src == drop.getSource() ? action : new DropAction(drop.getCount(), src, drop.isRandomly());
-        }
-        if (action instanceof DestroyAction destroy) {
-            ItemStackRequestSlotData src = normalizeSlot(destroy.getSource());
-            return src == destroy.getSource() ? action : new DestroyAction(destroy.getCount(), src);
-        }
-        if (action instanceof ConsumeAction consume) {
-            ItemStackRequestSlotData src = normalizeSlot(consume.getSource());
-            return src == consume.getSource() ? action : new ConsumeAction(consume.getCount(), src);
-        }
-        if (action instanceof CraftCreativeAction creative && creative.getNumberOfRequestedCrafts() <= 0) {
-            return new CraftCreativeAction(creative.getCreativeItemNetworkId(), 1);
-        }
-        if (action instanceof CraftRecipeAction craft && craft.getNumberOfRequestedCrafts() <= 0) {
-            return new CraftRecipeAction(craft.getRecipeNetworkId(), 1);
-        }
-        if (action instanceof CraftGrindstoneAction grind && grind.getNumberOfRequestedCrafts() <= 0) {
-            return new CraftGrindstoneAction(grind.getRecipeNetworkId(), 1, grind.getRepairCost());
-        }
-        if (action instanceof AutoCraftRecipeAction auto && auto.getNumberOfRequestedCrafts() <= 0) {
-            return new AutoCraftRecipeAction(auto.getRecipeNetworkId(), auto.getTimesCrafted(),
-                    auto.getIngredients(), 1);
-        }
-        if (action instanceof CraftLoomAction loom && loom.getTimesCrafted() <= 0) {
-            return new CraftLoomAction(loom.getPatternId(), 1);
-        }
-        return action;
-    }
-
-    private static ItemStackRequestSlotData normalizeSlot(ItemStackRequestSlotData slot) {
-        if (slot == null) {
-            return null;
-        }
-        ContainerSlotType type = slot.getContainer();
-        FullContainerName name = slot.getContainerName();
-        if (name == null && type != null) {
-            return new ItemStackRequestSlotData(type, slot.getSlot(), slot.getStackNetworkId(),
-                    new FullContainerName(type, null));
-        }
-        if (type == null && name != null && name.getContainer() != null) {
-            return new ItemStackRequestSlotData(name.getContainer(), slot.getSlot(), slot.getStackNetworkId(), name);
-        }
-        return slot;
-    }
-
-    private static void normalizeItemStackResponses(ItemStackResponsePacket packet) {
-        List<ItemStackResponse> entries = packet.getEntries();
-        for (int i = 0; i < entries.size(); i++) {
-            ItemStackResponse response = entries.get(i);
-            if (response.getContainers() == null || response.getContainers().isEmpty()) {
-                continue;
-            }
-            List<ItemStackResponseContainer> containers = response.getContainers();
-            boolean changed = false;
-            List<ItemStackResponseContainer> nextContainers = new ArrayList<>(containers.size());
-            for (ItemStackResponseContainer c : containers) {
-                ContainerSlotType type = c.getContainer();
-                FullContainerName name = c.getContainerName();
-                if (type == null && name != null && name.getContainer() != null) {
-                    nextContainers.add(new ItemStackResponseContainer(name.getContainer(), c.getItems(), name));
-                    changed = true;
-                } else if (name == null && type != null) {
-                    nextContainers.add(new ItemStackResponseContainer(type, c.getItems(), new FullContainerName(type, null)));
-                    changed = true;
-                } else {
-                    nextContainers.add(c);
-                }
-            }
-            if (changed) {
-                entries.set(i, new ItemStackResponse(response.getResult(), response.getRequestId(), nextContainers));
-            }
-        }
     }
 }

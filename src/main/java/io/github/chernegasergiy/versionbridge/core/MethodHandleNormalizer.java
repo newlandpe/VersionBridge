@@ -25,7 +25,7 @@ import org.cloudburstmc.protocol.common.util.OptionalBoolean;
  * on a packet class if encoding fails with NullPointerException.
  */
 final class MethodHandleNormalizer {
-    private record FieldAccessor(MethodHandle getter, MethodHandle setter, Object defaultValue) {
+    private record FieldAccessor(String name, MethodHandle getter, MethodHandle setter, Object defaultValue) {
     }
 
     private static final Map<Class<?>, List<FieldAccessor>> CACHE = new ConcurrentHashMap<>();
@@ -34,20 +34,23 @@ final class MethodHandleNormalizer {
     private MethodHandleNormalizer() {
     }
 
-    static boolean fillNulls(BedrockPacket packet) {
+    /** @return names of the fields that were filled; empty if none */
+    static List<String> fillNulls(BedrockPacket packet) {
         List<FieldAccessor> accessors = CACHE.computeIfAbsent(packet.getClass(), MethodHandleNormalizer::build);
-        boolean changed = false;
+        List<String> filled = new ArrayList<>();
         for (FieldAccessor accessor : accessors) {
             try {
                 if (accessor.getter.invoke(packet) == null) {
                     accessor.setter.invoke(packet, accessor.defaultValue);
-                    changed = true;
+                    filled.add(accessor.name);
                 }
+            } catch (Error e) {
+                throw e;
             } catch (Throwable ignored) {
                 // Skip fields that cannot be accessed cleanly.
             }
         }
-        return changed;
+        return filled;
     }
 
     private static List<FieldAccessor> build(Class<?> cls) {
@@ -67,7 +70,7 @@ final class MethodHandleNormalizer {
                     field.setAccessible(true);
                     MethodHandle getter = lookup.unreflectGetter(field);
                     MethodHandle setter = lookup.unreflectSetter(field);
-                    list.add(new FieldAccessor(getter, setter, defaultValue));
+                    list.add(new FieldAccessor(field.getName(), getter, setter, defaultValue));
                 } catch (ReflectiveOperationException | RuntimeException ignored) {
                     // Ignore inaccessible fields.
                 }
