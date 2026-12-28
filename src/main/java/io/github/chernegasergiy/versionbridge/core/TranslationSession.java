@@ -24,12 +24,8 @@ import org.cloudburstmc.protocol.common.SimpleDefinitionRegistry;
 
 /** Translation state for one proxy → server connection. Independent of WaterdogPE. */
 public final class TranslationSession implements TranslationContext, AutoCloseable {
-    private final BedrockCodec clientCodec;
-    private final BedrockCodec serverCodec;
-    private final BedrockCodecHelper rawClientHelper;
-    private final BedrockCodecHelper rawServerHelper;
-    private final BedrockCodecHelper clientReadHelper;
-    private final BedrockCodecHelper serverReadHelper;
+    private final Side client;
+    private final Side server;
     private final BedrockCodecHelper clientWriteHelper;
     private final BedrockCodecHelper serverWriteHelper;
     private final EntityDataSanitizer entityDataSanitizer;
@@ -57,21 +53,17 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
     public TranslationSession(BedrockCodec clientCodec, BedrockCodec serverCodec, List<ProtocolStep> steps,
                               Consumer<String> logger, Consumer<String> rejecter) {
         this.rejecter = rejecter;
-        this.clientCodec = clientCodec;
-        this.serverCodec = serverCodec;
-        this.rawClientHelper = DefinitionRegistries.newHelper(clientCodec);
-        this.rawServerHelper = DefinitionRegistries.newHelper(serverCodec);
-        this.clientReadHelper = DefinitionRegistries.newHelper(clientCodec);
-        this.serverReadHelper = DefinitionRegistries.newHelper(serverCodec);
-        this.entityDataSanitizer = EntityDataSanitizer.forHelper(rawClientHelper);
+        this.client = Side.of(clientCodec);
+        this.server = Side.of(serverCodec);
+        this.entityDataSanitizer = EntityDataSanitizer.forHelper(client.rawHelper());
         this.clientWriteHelper = TranslatingCodecHelper.wrap(
-                rawClientHelper,
+                client.rawHelper(),
                 item -> itemToClient.apply(item),
                 ingredient -> ingredientToClient.apply(ingredient),
                 this::sanitizeEntityData
         );
         this.serverWriteHelper = TranslatingCodecHelper.wrap(
-                rawServerHelper,
+                server.rawHelper(),
                 item -> itemToServer.apply(item),
                 ingredient -> ingredientToServer.apply(ingredient),
                 ignored -> {}
@@ -107,27 +99,35 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
 
     private List<BedrockPacketWrapper> translate(BedrockPacketWrapper wrapper, ByteBufAllocator alloc, boolean toClient) {
         if (wrapper.getPacketBuffer() != null && canPassthrough(wrapper.getPacketId(), toClient)) {
-            ByteBuf slice = wrapper.getPacketBuffer().retainedSlice();
-            BedrockPacketWrapper out = BedrockPacketWrapper.create(
-                    wrapper.getPacketId(), wrapper.getSenderSubClientId(), wrapper.getTargetSubClientId(), null, slice);
-            out.setHeaderLength(wrapper.getHeaderLength());
-            return List.of(out);
+            return List.of(copyRaw(wrapper));
         }
-        BedrockCodec from = toClient ? serverCodec : clientCodec;
-        BedrockCodecHelper rawFromHelper = toClient ? rawServerHelper : rawClientHelper;
-        BedrockCodecHelper fromHelper = toClient ? serverReadHelper : clientReadHelper;
-        BedrockCodec fallback = toClient ? clientCodec : serverCodec;
-        BedrockCodecHelper fallbackHelper = toClient ? clientReadHelper : serverReadHelper;
+        Side from = toClient ? server : client;
+        Side to = toClient ? client : server;
         PacketRecipient recipient = toClient ? PacketRecipient.CLIENT : PacketRecipient.SERVER;
-        int sender = wrapper.getSenderSubClientId();
-        int target = wrapper.getTargetSubClientId();
-        List<BedrockPacketWrapper> result = new ArrayList<>(1);
+        try {
+            BedrockPacket packet = decoder.read(wrapper, from, to, recipient, alloc);
+            List<BedrockPacket> translated = applySteps(packet, toClient);
+            return encodeAll(packet, translated, wrapper, toClient, alloc);
+        } catch (Exception e) {
+            warnOnce("Packet " + wrapper.getPacketId() + (toClient ? " from server" : " from client")
+                    + " failed to translate and was dropped: " + e);
+            return new ArrayList<>(0);
+        }
+    }
+
+    private static BedrockPacketWrapper copyRaw(BedrockPacketWrapper wrapper) {
+        ByteBuf slice = wrapper.getPacketBuffer().retainedSlice();
+        BedrockPacketWrapper copy = BedrockPacketWrapper.create(
+                wrapper.getPacketId(), wrapper.getSenderSubClientId(), wrapper.getTargetSubClientId(), null, slice);
+        copy.setHeaderLength(wrapper.getHeaderLength());
+        return copy;
+    }
+
+    /** Runs the packet through every step. Releases the intermediate packets if a step fails. */
+    private List<BedrockPacket> applySteps(BedrockPacket packet, boolean toClient) {
         List<BedrockPacket> packets = null;
         List<BedrockPacket> next = null;
-        int writeIndex = 0;
-        boolean writing = false;
         try {
-            BedrockPacket packet = decoder.read(wrapper, from, rawFromHelper, fromHelper, fallback, fallbackHelper, recipient, alloc);
             packets = List.of(packet);
             observe(packet);
             // Toward the client, start with the newest step; toward the server, start with the oldest.
@@ -144,30 +144,39 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 packets = next;
                 next = null;
             }
+            return packets;
+        } catch (Throwable t) {
+            releasePackets(packets, next, 0);
+            throw t;
+        }
+    }
+
+    /** Encodes the translated packets. On failure releases both the unwritten and the written ones. */
+    private List<BedrockPacketWrapper> encodeAll(BedrockPacket original, List<BedrockPacket> packets,
+                                                 BedrockPacketWrapper source, boolean toClient,
+                                                 ByteBufAllocator alloc) {
+        List<BedrockPacketWrapper> result = new ArrayList<>(1);
+        int index = 0;
+        boolean writing = false;
+        try {
             if (trace) {
-                PacketTrace.log(packet, packets, toClient, logger);
+                PacketTrace.log(original, packets, toClient, logger);
             }
             writing = true;
-            for (; writeIndex < packets.size(); writeIndex++) {
-                BedrockPacketWrapper written = encoder.write(packets.get(writeIndex), toClient, sender, target, alloc);
+            for (; index < packets.size(); index++) {
+                BedrockPacketWrapper written = encoder.write(packets.get(index), toClient,
+                        source.getSenderSubClientId(), source.getTargetSubClientId(), alloc);
                 if (written != null) {
                     result.add(written);
                 }
             }
+            return result;
         } catch (Throwable t) {
-            releasePackets(packets, next, writing ? writeIndex + 1 : 0);
-            for (BedrockPacketWrapper out : result) {
-                ReferenceCountUtil.safeRelease(out);
-            }
-            result.clear();
-            if (t instanceof Exception e) {
-                warnOnce("Packet " + wrapper.getPacketId() + (toClient ? " from server" : " from client")
-                        + " failed to translate and was dropped: " + e);
-            } else {
-                throw t;
-            }
+            // The encoder releases the packet it failed on.
+            releasePackets(packets, null, writing ? index + 1 : 0);
+            result.forEach(ReferenceCountUtil::safeRelease);
+            throw t;
         }
-        return result;
     }
 
     private static void releasePackets(List<BedrockPacket> packets, List<BedrockPacket> next, int startIndex) {
@@ -200,25 +209,19 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
                 builder.add(new SimpleNamedDefinition(preset.getIdentifier(), id++));
             }
             var registry = builder.build();
-            rawClientHelper.setCameraPresetDefinitions(registry);
-            rawServerHelper.setCameraPresetDefinitions(registry);
-            clientReadHelper.setCameraPresetDefinitions(registry);
-            serverReadHelper.setCameraPresetDefinitions(registry);
+            client.cameraPresetDefinitions(registry);
+            server.cameraPresetDefinitions(registry);
         }
     }
 
     @Override
     public void serverItemDefinitions(Collection<ItemDefinition> definitions) {
-        DefinitionRegistry<ItemDefinition> registry = DefinitionRegistries.itemRegistry(definitions);
-        rawServerHelper.setItemDefinitions(registry);
-        serverReadHelper.setItemDefinitions(registry);
+        server.itemDefinitions(DefinitionRegistries.itemRegistry(definitions));
     }
 
     @Override
     public void clientItemDefinitions(Collection<ItemDefinition> definitions) {
-        DefinitionRegistry<ItemDefinition> registry = DefinitionRegistries.itemRegistry(definitions);
-        rawClientHelper.setItemDefinitions(registry);
-        clientReadHelper.setItemDefinitions(registry);
+        client.itemDefinitions(DefinitionRegistries.itemRegistry(definitions));
     }
 
     @Override
@@ -226,11 +229,11 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
         if (mapping == null) {
             return;
         }
-        serverReadHelper.setBlockDefinitions(DefinitionRegistries.registry(new HashMap<>(),
+        server.readHelper().setBlockDefinitions(DefinitionRegistries.registry(new HashMap<>(),
                 serverHash -> serverHash == 0
                         ? new TranslatedBlockDefinition(0, true)
                         : new TranslatedBlockDefinition(mapping.toClient(serverHash), mapping.knows(serverHash))));
-        clientReadHelper.setBlockDefinitions(DefinitionRegistries.registry(new HashMap<>(),
+        client.readHelper().setBlockDefinitions(DefinitionRegistries.registry(new HashMap<>(),
                 clientId -> new TranslatedBlockDefinition(mapping.toServer(clientId), true)));
     }
 
@@ -256,12 +259,12 @@ public final class TranslationSession implements TranslationContext, AutoCloseab
 
     @Override
     public int clientProtocol() {
-        return clientCodec.getProtocolVersion();
+        return client.protocol();
     }
 
     @Override
     public int serverProtocol() {
-        return serverCodec.getProtocolVersion();
+        return server.protocol();
     }
 
     @Override

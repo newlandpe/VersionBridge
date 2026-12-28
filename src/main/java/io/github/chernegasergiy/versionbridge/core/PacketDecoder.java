@@ -5,7 +5,6 @@ import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.ReferenceCountUtil;
 import java.util.function.Consumer;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
-import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.*;
@@ -19,16 +18,15 @@ final class PacketDecoder {
         this.warnOnce = warnOnce;
     }
 
-    BedrockPacket read(BedrockPacketWrapper wrapper, BedrockCodec codec, BedrockCodecHelper encodeHelper,
-                               BedrockCodecHelper decodeHelper, BedrockCodec fallback, BedrockCodecHelper fallbackHelper,
-                               PacketRecipient recipient, ByteBufAllocator alloc) {
+    BedrockPacket read(BedrockPacketWrapper wrapper, Side from, Side to, PacketRecipient recipient,
+                       ByteBufAllocator alloc) {
         ByteBuf buf;
         int id = wrapper.getPacketId();
         if (wrapper.getPacketBuffer() != null) {
             buf = wrapper.getPacketBuffer().retainedSlice();
             try {
                 VarInts.readUnsignedInt(buf); // header
-                return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
+                return decodeWithFallback(id, buf, from, to, recipient);
             } finally {
                 ReferenceCountUtil.safeRelease(buf);
             }
@@ -39,25 +37,25 @@ final class PacketDecoder {
             id = unknown.getPacketId();
             buf = unknown.getPayload().retainedDuplicate();
             try {
-                return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
+                return decodeWithFallback(id, buf, from, to, recipient);
             } finally {
                 ReferenceCountUtil.safeRelease(buf);
             }
         }
-        id = codec.getPacketDefinition(source.getClass()).getId();
+        id = from.codec().getPacketDefinition(source.getClass()).getId();
         buf = alloc.buffer();
         try {
-            codec.tryEncode(encodeHelper, buf, source);
-            return decodeWithFallback(id, buf, codec, decodeHelper, fallback, fallbackHelper, recipient);
+            from.codec().tryEncode(from.rawHelper(), buf, source);
+            return decodeWithFallback(id, buf, from, to, recipient);
         } finally {
             ReferenceCountUtil.safeRelease(buf);
         }
     }
 
-    private BedrockPacket decodeWithFallback(int id, ByteBuf buf, BedrockCodec codec, BedrockCodecHelper helper,
-                                             BedrockCodec fallback, BedrockCodecHelper fallbackHelper,
-                                             PacketRecipient recipient) {
-        BedrockPacket packet = codec.tryDecode(helper, buf, id, recipient);
+    private BedrockPacket decodeWithFallback(int id, ByteBuf buf, Side from, Side to, PacketRecipient recipient) {
+        BedrockCodec codec = from.codec();
+        BedrockCodec fallback = to.codec();
+        BedrockPacket packet = codec.tryDecode(from.readHelper(), buf, id, recipient);
         if (!(packet instanceof UnknownPacket unknown)) {
             return packet;
         }
@@ -74,7 +72,7 @@ final class PacketDecoder {
         ByteBuf fallbackBuffer = unknown.getPayload().retainedDuplicate();
         unknown.release();
         try {
-            BedrockPacket recovered = fallback.tryDecode(fallbackHelper, fallbackBuffer, id, recipient);
+            BedrockPacket recovered = fallback.tryDecode(to.readHelper(), fallbackBuffer, id, recipient);
             warnOnce.accept("Packet 0x" + Integer.toHexString(id) + " decoded with fallback codec "
                     + fallback.getProtocolVersion() + " after protocol " + codec.getProtocolVersion()
                     + " returned UnknownPacket");
