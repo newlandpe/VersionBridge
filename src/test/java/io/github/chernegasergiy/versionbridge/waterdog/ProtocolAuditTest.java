@@ -73,7 +73,6 @@ public final class ProtocolAuditTest {
         BedrockCodec serverCodec = serverVersion.getDefaultCodec();
         Map<String, List<String>> issues = new LinkedHashMap<>();
         Map<String, String> skippedSamples = new TreeMap<>();
-        Map<String, Set<Integer>> autoFilled = new TreeMap<>();
         Set<String> onlyInServer = new TreeSet<>();
         Set<String> onlyInClient = new TreeSet<>();
         int checkedPairs = 0;
@@ -123,11 +122,11 @@ public final class ProtocolAuditTest {
                 PacketRecipient recipient = cDef.getRecipient();
                 if (recipient == PacketRecipient.SERVER || recipient == PacketRecipient.BOTH) {
                     auditDirection(protocol, cls, clientCodec, serverCodec, true, session, warnings, issues,
-                            skippedSamples, autoFilled, testedDirections);
+                            skippedSamples, testedDirections);
                 }
                 if (recipient == PacketRecipient.CLIENT || recipient == PacketRecipient.BOTH) {
                     auditDirection(protocol, cls, serverCodec, clientCodec, false, session, warnings, issues,
-                            skippedSamples, autoFilled, testedDirections);
+                            skippedSamples, testedDirections);
                 }
             }
         }
@@ -142,15 +141,11 @@ public final class ProtocolAuditTest {
                 + PROTOCOLS.length + " protocols");
         System.out.println("ProtocolAuditTest: tested=" + testedDirections[0]
                 + " directions, skippedSamples=" + skippedSamples.size()
-                + " unique, autoFilled=" + autoFilled.size()
                 + " unique, onlyIn2259=" + onlyInServer.size()
                 + ", onlyInOlderClient=" + onlyInClient.size());
         System.out.println("SKIP_MANUAL (" + skipManual.size() + "): " + String.join(", ", skipManual));
         for (var entry : skippedSamples.entrySet()) {
             System.out.println("SKIPPED_SAMPLE " + entry.getKey() + ": " + entry.getValue());
-        }
-        for (var entry : autoFilled.entrySet()) {
-            System.out.println("AUTO_FILLED " + entry.getKey() + ": " + entry.getValue());
         }
         System.out.println("ONLY_IN_2259 (" + onlyInServer.size() + "): " + String.join(", ", onlyInServer));
         System.out.println("ONLY_IN_OLDER_CLIENT (" + onlyInClient.size() + "): " + String.join(", ", onlyInClient));
@@ -268,7 +263,6 @@ public final class ProtocolAuditTest {
                                        TranslationSession session, List<String> warnings,
                                        Map<String, List<String>> issues,
                                        Map<String, String> skippedSamples,
-                                       Map<String, Set<Integer>> autoFilled,
                                        int[] testedDirections) {
         String label = cls.getSimpleName() + (c2s ? " C->S" : " S->C");
         PacketRecipient srcRecipient = c2s ? PacketRecipient.SERVER : PacketRecipient.CLIENT;
@@ -306,9 +300,6 @@ public final class ProtocolAuditTest {
         }
         for (int i = before; i < warnings.size(); i++) {
             String w = warnings.get(i);
-            if (w.contains("Auto-filled null field(s)")) {
-                autoFilled.computeIfAbsent(label, ignored -> new TreeSet<>()).add(protocol);
-            }
             if (w.contains("Failed to encode") || w.contains("failed to translate")) {
                 record(issues, label, protocol + ": " + w);
             }

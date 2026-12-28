@@ -4,7 +4,6 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.ReferenceCountUtil;
 import io.netty.util.ReferenceCounted;
-import java.util.List;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
@@ -64,21 +63,7 @@ final class PacketEncoder {
             buf = alloc.buffer();
             VarInts.writeUnsignedInt(buf, id & 0x3ff | (sender & 3) << 10 | (target & 3) << 12);
             int headerLength = buf.readableBytes();
-            try {
-                codec.tryEncode(helper, buf, packet);
-            } catch (Exception first) {
-                List<String> filled = hasCause(first, NullPointerException.class)
-                        ? MethodHandleNormalizer.fillNulls(packet) : List.of();
-                if (filled.isEmpty()) {
-                    throw first;
-                }
-                buf.clear();
-                VarInts.writeUnsignedInt(buf, id & 0x3ff | (sender & 3) << 10 | (target & 3) << 12);
-                headerLength = buf.readableBytes();
-                codec.tryEncode(helper, buf, packet);
-                warnings.once("Auto-filled null field(s) in " + packet.getClass().getSimpleName()
-                        + " for protocol " + codec.getProtocolVersion() + ": " + filled);
-            }
+            codec.tryEncode(helper, buf, packet);
             BedrockPacketWrapper wrapper = BedrockPacketWrapper.create(id, sender, target, null, buf);
             wrapper.setHeaderLength((byte) headerLength);
             buf = null;
@@ -94,15 +79,6 @@ final class PacketEncoder {
             ReferenceCountUtil.safeRelease(buf);
             releaseIfLive(packet);
         }
-    }
-
-    private static boolean hasCause(Throwable error, Class<? extends Throwable> target) {
-        for (Throwable cur = error; cur != null; cur = cur.getCause()) {
-            if (target.isInstance(cur)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     static void releaseIfLive(Object obj) {

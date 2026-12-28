@@ -32,6 +32,7 @@ import org.cloudburstmc.protocol.bedrock.packet.ModalFormResponsePacket;
 import org.cloudburstmc.protocol.bedrock.packet.PlayerActionPacket;
 import org.cloudburstmc.protocol.bedrock.packet.PlayerAuthInputPacket;
 import org.cloudburstmc.protocol.bedrock.packet.StartGamePacket;
+import org.cloudburstmc.protocol.bedrock.packet.TextPacket;
 
 /**
  * Fills cross-version null fields that newer/older serializers dereference unconditionally
@@ -65,6 +66,9 @@ public final class PacketNormalizer implements ProtocolStep {
         } else if (packet instanceof InventoryContentPacket content && content.getContainerNameData() == null) {
             content.setContainerNameData(PLACEHOLDER_CONTAINER);
         }
+        if (packet instanceof TextPacket text) {
+            normalizeText(text);
+        }
         out.accept(packet);
     }
 
@@ -72,6 +76,9 @@ public final class PacketNormalizer implements ProtocolStep {
     public void serverbound(BedrockPacket packet, TranslationContext context, Consumer<BedrockPacket> out) {
         if (packet instanceof CraftingEventPacket) {
             return;
+        }
+        if (packet instanceof TextPacket text) {
+            normalizeText(text);
         }
         if (packet instanceof ContainerClosePacket close) {
             ContainerType known = openContainers.remove(close.getId());
@@ -138,5 +145,23 @@ public final class PacketNormalizer implements ProtocolStep {
             }
         }
         out.accept(packet);
+    }
+
+    private static void normalizeText(TextPacket text) {
+        if (text.getType() == null) {
+            text.setType(TextPacket.Type.RAW);
+        }
+        if (text.getSourceName() == null) {
+            text.setSourceName("");
+        }
+        if (text.getMessage(CharSequence.class) == null) {
+            text.setMessage("");
+        }
+        if (text.getXuid() == null) {
+            text.setXuid("");
+        }
+        if (text.getPlatformChatId() == null) {
+            text.setPlatformChatId("");
+        }
     }
 }

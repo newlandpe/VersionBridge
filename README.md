@@ -31,7 +31,6 @@ CloudburstMC codecs translate field formats, while `ProtocolStep` implementation
 - `V2225ToV2259`: checks `blockNetworkIdsHashed`, registers the item dictionary by ID and name, fills required `LoginPacket` fields (`ProfileHash` and other `ClientData` fields), and converts `ChatPacket` to `TextPacket`.
 - `V527ToV534`: converts `UpdateAbilities` to `AdventureSettings` for `1.19.0` (including build/mine/container/operator/flight permissions).
 - `TranslatingCodecHelper` + `TranslatedBlockDefinition`: zero-traversal translation at the codec layer — intercepts `ItemData`, `ItemDescriptorWithCount`, `EntityDataMap` writes, and `BlockDefinition` reads across all 220+ packet types without per-packet `instanceof` boilerplate.
-- `MethodHandleNormalizer`: cached `MethodHandle` NPE-fallback on packet encoding that fills safe non-trigger null fields (with a one-time warning) if a serializer encounters an unexpected `null`.
 - `PacketNormalizer`: explicit semantic defaults for container close types, `ItemUseTransaction` metadata, `FullContainerName` on item stack requests/responses, and legacy client fields.
 - `ItemRenames`: shows renamed or split items to older clients under their legacy name and meta, and maps them back to the server name.
 - `BlockRemapStep`: translates chunks (including 3D biome palettes using `content/biome-ids/`), subchunks, block-related `LevelEvent` packets (break and hit particles), and `LevelSoundEvent` packets.

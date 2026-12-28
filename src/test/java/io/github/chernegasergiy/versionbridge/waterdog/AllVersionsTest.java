@@ -672,20 +672,12 @@ public class AllVersionsTest {
 
         require(warnings.isEmpty(), "Unexpected warnings in codec-level tests: " + warnings);
 
-        // MethodHandleNormalizer recovers from a null non-trigger field on encode instead of dropping
+        // PacketNormalizer fills the null TextPacket fields a step left behind instead of dropping the packet
         var fallbackWarnings = new ArrayList<String>();
-        var fallbackSession = new TranslationSession(clientCodec, serverCodec,
-                List.of(), fallbackWarnings::add);
-        var text = new TextPacket();
-        text.setType(null);
-        text.setSourceName(null);
-        text.setMessage(null);
-        text.setXuid(null);
-        text.setPlatformChatId(null);
-        var buf = ByteBufAllocator.DEFAULT.buffer();
-        // Send via a raw TextPacket wrapper (bypassing read's encodeHelper) using a CodecOnly step that nulls fields
+        // Clientbound steps run from last to first, so the nulling step runs before the normalizer.
         var nullingSession = new TranslationSession(clientCodec, serverCodec,
-                List.of(new io.github.chernegasergiy.versionbridge.api.ProtocolStep() {
+                List.of(new io.github.chernegasergiy.versionbridge.step.PacketNormalizer(),
+                        new io.github.chernegasergiy.versionbridge.api.ProtocolStep() {
                     @Override
                     public void clientbound(BedrockPacket packet,
                                             io.github.chernegasergiy.versionbridge.api.TranslationContext context,
@@ -707,10 +699,8 @@ public class AllVersionsTest {
         validText.setXuid("");
         validText.setPlatformChatId("");
         var recovered = sendClient(nullingSession, validText);
-        buf.release();
-        require(recovered.size() == 1, "MethodHandleNormalizer failed to recover TextPacket with null fields");
-        require(fallbackWarnings.stream().anyMatch(w -> w.contains("Auto-filled null field(s) in TextPacket")),
-                "MethodHandleNormalizer did not emit auto-fill warning: " + fallbackWarnings);
+        require(recovered.size() == 1, "TextPacket with null fields was dropped");
+        require(fallbackWarnings.isEmpty(), "Unexpected warnings for a normalized TextPacket: " + fallbackWarnings);
         recovered.forEach(BedrockPacketWrapper::release);
     }
 
