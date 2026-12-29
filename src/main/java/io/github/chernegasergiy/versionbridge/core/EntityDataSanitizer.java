@@ -60,6 +60,13 @@ final class EntityDataSanitizer {
         if (metadata == null || metadata.isEmpty()) {
             return;
         }
+        // Wire ID 2 decodes into both VARIANT and BLOCK (via BlockDefinitionTransformer).
+        // Drop the duplicate BLOCK entry when VARIANT is present so non-falling-block
+        // entities (e.g. villager_v2) keep their integer variant; EntityRemapper remaps
+        // VARIANT explicitly for minecraft:falling_block.
+        if (metadata.containsKey(EntityDataTypes.VARIANT)) {
+            metadata.remove(EntityDataTypes.BLOCK);
+        }
         Iterator<Map.Entry<EntityDataType<?>, Object>> it = metadata.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<EntityDataType<?>, Object> entry = it.next();
