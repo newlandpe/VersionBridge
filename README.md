@@ -1,3 +1,5 @@
+<img src=".github/logo.png" align="right" width="128" alt="VersionBridge logo">
+
 # VersionBridge
 
 [![build](https://github.com/newlandpe/VersionBridge/actions/workflows/build.yml/badge.svg)](https://github.com/newlandpe/VersionBridge/actions/workflows/build.yml)
