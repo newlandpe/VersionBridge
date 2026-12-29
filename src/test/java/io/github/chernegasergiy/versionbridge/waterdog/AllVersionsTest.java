@@ -301,6 +301,55 @@ public class AllVersionsTest {
         require(!decodedMetadata.getMetadata().getFlag(org.cloudburstmc.protocol.bedrock.data.entity.EntityFlag.NAMEPLATE_DEPTH_TESTED),
                 "невідомий EntityFlag.NAMEPLATE_DEPTH_TESTED залишився для протоколу " + protocol);
 
+        // Wire ID 2 maps to both VARIANT and BLOCK; villager_v2 profession must survive translation.
+        var villager = new AddEntityPacket();
+        villager.setUniqueEntityId(43);
+        villager.setRuntimeEntityId(43);
+        villager.setIdentifier("minecraft:villager_v2");
+        villager.setPosition(Vector3f.ZERO);
+        villager.setMotion(Vector3f.ZERO);
+        villager.setRotation(Vector2f.ZERO);
+        villager.setHeadRotation(0f);
+        villager.setBodyRotation(0f);
+        villager.getMetadata().put(EntityDataTypes.VARIANT, 5);
+        villager.getMetadata().put(EntityDataTypes.MARK_VARIANT, 1);
+        var villagerOut = sendClient(session, villager);
+        require(villagerOut.size() == 1, "AddEntity villager_v2 відкинуто для протоколу " + protocol + ": " + warnings);
+        var decodedVillager = (AddEntityPacket) decodeClient(clientCodec, villagerOut.get(0));
+        villagerOut.forEach(BedrockPacketWrapper::release);
+        require(Integer.valueOf(5).equals(decodedVillager.getMetadata().get(EntityDataTypes.VARIANT)),
+                "villager_v2 VARIANT зіпсовано для протоколу " + protocol + ": " + decodedVillager.getMetadata().get(EntityDataTypes.VARIANT));
+        require(Integer.valueOf(1).equals(decodedVillager.getMetadata().get(EntityDataTypes.MARK_VARIANT)),
+                "villager_v2 MARK_VARIANT втрачено для протоколу " + protocol);
+
+        var villagerUpdate = new SetEntityDataPacket();
+        villagerUpdate.setRuntimeEntityId(43);
+        villagerUpdate.getMetadata().put(EntityDataTypes.VARIANT, 1);
+        var villagerUpdateOut = sendClient(session, villagerUpdate);
+        require(villagerUpdateOut.size() == 1, "SetEntityData villager_v2 відкинуто для протоколу " + protocol + ": " + warnings);
+        var decodedVillagerUpdate = (SetEntityDataPacket) decodeClient(clientCodec, villagerUpdateOut.get(0));
+        villagerUpdateOut.forEach(BedrockPacketWrapper::release);
+        require(Integer.valueOf(1).equals(decodedVillagerUpdate.getMetadata().get(EntityDataTypes.VARIANT)),
+                "villager_v2 SetEntityData VARIANT зіпсовано для протоколу " + protocol + ": " + decodedVillagerUpdate.getMetadata().get(EntityDataTypes.VARIANT));
+
+        var falling = new AddEntityPacket();
+        falling.setUniqueEntityId(44);
+        falling.setRuntimeEntityId(44);
+        falling.setIdentifier("minecraft:falling_block");
+        falling.setPosition(Vector3f.ZERO);
+        falling.setMotion(Vector3f.ZERO);
+        falling.setRotation(Vector2f.ZERO);
+        falling.setHeadRotation(0f);
+        falling.setBodyRotation(0f);
+        falling.getMetadata().put(EntityDataTypes.VARIANT, 123456);
+        var fallingOut = sendClient(session, falling);
+        require(fallingOut.size() == 1, "AddEntity falling_block відкинуто для протоколу " + protocol + ": " + warnings);
+        var decodedFalling = (AddEntityPacket) decodeClient(clientCodec, fallingOut.get(0));
+        fallingOut.forEach(BedrockPacketWrapper::release);
+        int expectedFalling = BlockMapping.forProtocol(protocol).toClient(123456);
+        require(Integer.valueOf(expectedFalling).equals(decodedFalling.getMetadata().get(EntityDataTypes.VARIANT)),
+                "falling_block VARIANT некоректний для протоколу " + protocol + ": " + decodedFalling.getMetadata().get(EntityDataTypes.VARIANT));
+
         // PlayerList
         var list = new PlayerListPacket();
         var entry = new PlayerListPacket.Entry(UUID.randomUUID());
